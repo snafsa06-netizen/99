@@ -1,0 +1,2926 @@
+local lp = game:GetService("Players").LocalPlayer
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+local CoreGui = game:GetService("CoreGui")
+local HttpService = game:GetService("HttpService")
+local SoundService = game:GetService("SoundService")
+local Lighting = game:GetService("Lighting")
+local Marketplace = game:GetService("MarketplaceService")
+local UserInputService = game:GetService("UserInputService")
+local vim = game:GetService("VirtualInputManager")
+local GuiService = game:GetService("GuiService")
+local PlayerGui = lp:WaitForChild("PlayerGui")
+local Camera = workspace.CurrentCamera
+
+-- [[ Core Settings ]]
+local playerPlatform = nil 
+local cameraConnection = nil
+
+local UIBlockerGui = nil
+
+_G.AimDistance = 150 
+_G.FocusLowHealth = false 
+_G.Prediction = false 
+
+-- [[ UI Appearance Settings ]]
+local SizeIndex = 10 
+local CurrentAnimStyle = "2v"
+local TargetGlowColor = Color3.fromRGB(0, 100, 255)
+local CurrentGlowColor = Color3.fromRGB(0, 100, 255)
+local CurrentMainBgColor = Color3.fromRGB(6, 15, 35)
+local CurrentBoxBgColor = Color3.fromRGB(0, 0, 0)
+local ActiveColorBtn = nil
+local AllUIBoxes = {} 
+local GlowAlpha = 0 
+
+-- ==========================================
+-- [[ Save & Load System ]]
+-- ==========================================
+local ConfigFileName = "AcrocanoHub_Config.json"
+local CurrentThemeName = "ThemeBlue"
+local CurrentLang = "EN"
+
+local _G_settings = { 
+    FPSUnlocked = false, NoEffects = false, ShowFPSCounter = false,
+    CustomJoystick = false, JoySize = 140, JoyPosX = 20, JoyPosY = -70,
+}
+
+local function SaveConfig()
+    if writefile then
+        local colorName = "Blue"
+        if ActiveColorBtn then
+            colorName = ActiveColorBtn:GetAttribute("ColorName") or "Blue"
+        end
+        local configData = {
+            SizeIndex = SizeIndex,
+            CurrentLang = CurrentLang,
+            CurrentAnimStyle = CurrentAnimStyle,
+            Theme = CurrentThemeName,
+            ColorName = colorName,
+            CustomJoystick = _G_settings.CustomJoystick,
+            JoySize = _G_settings.JoySize,
+            JoyPosX = _G_settings.JoyPosX,
+            JoyPosY = _G_settings.JoyPosY,
+            FPSUnlocked = _G_settings.FPSUnlocked,
+            ShowFPSCounter = _G_settings.ShowFPSCounter,
+            NoEffects = _G_settings.NoEffects
+        }
+        pcall(function()
+            writefile(ConfigFileName, HttpService:JSONEncode(configData))
+        end)
+    end
+end
+
+local function LoadConfig()
+    if readfile and isfile and isfile(ConfigFileName) then
+        pcall(function()
+            local decoded = HttpService:JSONDecode(readfile(ConfigFileName))
+            if decoded.SizeIndex ~= nil then SizeIndex = decoded.SizeIndex end
+            if decoded.CurrentLang ~= nil then CurrentLang = decoded.CurrentLang end
+            if decoded.CurrentAnimStyle ~= nil then CurrentAnimStyle = decoded.CurrentAnimStyle end
+            if decoded.Theme ~= nil then CurrentThemeName = decoded.Theme end
+            if decoded.ColorName ~= nil then _G.SavedColorName = decoded.ColorName end
+            if decoded.CustomJoystick ~= nil then _G_settings.CustomJoystick = decoded.CustomJoystick end
+            if decoded.JoySize ~= nil then _G_settings.JoySize = decoded.JoySize end
+            if decoded.JoyPosX ~= nil then _G_settings.JoyPosX = decoded.JoyPosX end
+            if decoded.JoyPosY ~= nil then _G_settings.JoyPosY = decoded.JoyPosY end
+            if decoded.FPSUnlocked ~= nil then _G_settings.FPSUnlocked = decoded.FPSUnlocked end
+            if decoded.ShowFPSCounter ~= nil then _G_settings.ShowFPSCounter = decoded.ShowFPSCounter end
+            if decoded.NoEffects ~= nil then _G_settings.NoEffects = decoded.NoEffects end
+        end)
+    else
+        SizeIndex = 10
+    end
+end
+
+LoadConfig()
+
+local function GetDynamicScale()
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local ratio = 1
+    if viewport.X > 0 and viewport.Y > 0 then
+        ratio = math.min(viewport.X / 1280, viewport.Y / 720)
+    end
+    local scaleVal = 0.5 + (SizeIndex * 0.1)
+    return ratio * scaleVal
+end
+
+local function ApplyColorTheme(glowColor, activeBtn)
+    TargetGlowColor = glowColor
+    local r, g, b = glowColor.R, glowColor.G, glowColor.B
+    local mainColor = Color3.new(r * 0.14, g * 0.14, b * 0.14)
+    local boxColor  = Color3.new(r * 0.08, g * 0.08, b * 0.08)
+    CurrentMainBgColor = mainColor
+    CurrentBoxBgColor  = boxColor
+
+    local ti = TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    
+    for _, box in pairs(AllUIBoxes) do
+        if box and box:IsA("Frame") and (box.Name == "MainFrame" or box.Name == "EditorMain") then
+            TweenService:Create(box, ti, {BackgroundColor3 = mainColor}):Play()
+        end
+    end
+
+    -- تحديث الزر النشط في الألوان
+    if activeBtn then
+        if ActiveColorBtn then
+            ActiveColorBtn.Name = "ColorBtn"
+            -- نخفي الـ stroke للزر السابق
+            local oldStroke = ActiveColorBtn:FindFirstChildOfClass("UIStroke")
+            if oldStroke then TweenService:Create(oldStroke, ti, {Transparency = 1}):Play() end
+        end
+        ActiveColorBtn = activeBtn
+        ActiveColorBtn.Name = "ActiveColorBtn"
+        local newStroke = ActiveColorBtn:FindFirstChildOfClass("UIStroke")
+        if newStroke then TweenService:Create(newStroke, ti, {Transparency = 0}):Play() end
+    end
+
+    -- تحديث visual لكل أزرار الألوان
+    if _G.ColorBtnsList then
+        for _, btn in ipairs(_G.ColorBtnsList) do
+            local scaleObj = btn:FindFirstChildOfClass("UIScale")
+            if btn == ActiveColorBtn then
+                if scaleObj then TweenService:Create(scaleObj, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = 1.15}):Play() end
+                TweenService:Create(btn, TweenInfo.new(0.3), {BackgroundTransparency = 0.0}):Play()
+                btn:SetAttribute("TargetScale", 1.15)
+                btn:SetAttribute("TargetTrans", 0.0)
+            else
+                if scaleObj then TweenService:Create(scaleObj, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = 0.85}):Play() end
+                TweenService:Create(btn, TweenInfo.new(0.3), {BackgroundTransparency = 0.4}):Play()
+                btn:SetAttribute("TargetScale", 0.85)
+                btn:SetAttribute("TargetTrans", 0.4)
+            end
+        end
+    end
+end
+
+local function AddSmoothStroke(parent)
+end
+
+function setCoreGuiState(state)
+    if state == false then
+        pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false) end)
+        if not UIBlockerGui then
+            UIBlockerGui = Instance.new("ScreenGui")
+            UIBlockerGui.Name = "Acrocano_SafeBlocker"
+            pcall(function() UIBlockerGui.Parent = CoreGui end)
+            if not UIBlockerGui.Parent then UIBlockerGui.Parent = PlayerGui end
+            UIBlockerGui.DisplayOrder = 2147483647
+            UIBlockerGui.IgnoreGuiInset = true
+            UIBlockerGui.ScreenInsets = Enum.ScreenInsets.None
+            UIBlockerGui.ResetOnSpawn = false
+            local BlockerFrame = Instance.new("Frame")
+            BlockerFrame.Size = UDim2.new(1, 0, 1, 0)
+            BlockerFrame.BackgroundTransparency = 1 
+            BlockerFrame.Active = false 
+            BlockerFrame.Parent = UIBlockerGui
+        end
+    else
+        pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true) end)
+        if UIBlockerGui then
+            UIBlockerGui:Destroy()
+            UIBlockerGui = nil
+        end
+    end
+end
+
+local pgui = lp:WaitForChild("PlayerGui")
+
+if pgui:FindFirstChild("AcroLangHub") then pgui.AcroLangHub:Destroy() end
+if pgui:FindFirstChild("Gray_Movement") then pgui.Gray_Movement:Destroy() end
+if Lighting:FindFirstChild("AcroBlur") then Lighting.AcroBlur:Destroy() end
+if pgui:FindFirstChild("AcroJoystickEditor") then pgui.AcroJoystickEditor:Destroy() end
+
+_G.AutoFarm = false
+_G.DoubleSpeed = false
+_G.SpeedScale = 5
+_G.AttackDistance = 20
+
+-- ==========================================
+-- [[ ESP System (Kaiju) ]]
+-- ==========================================
+_G.ESP_Enabled = false
+_G.ESP_Tracers = false
+
+local ESP_Cache = {}
+
+local function ClearESP(model)
+    if ESP_Cache[model] then
+        if ESP_Cache[model].Highlight then ESP_Cache[model].Highlight:Destroy() end
+        if ESP_Cache[model].Tracer then ESP_Cache[model].Tracer:Remove() end
+        ESP_Cache[model] = nil
+    end
+end
+
+local function GetKaijus()
+    local targets = {}
+    for _, p in pairs(game.Players:GetPlayers()) do
+        if p ~= lp and p.Character then table.insert(targets, p.Character) end
+    end
+    local map = workspace:FindFirstChild("Map")
+    local folders = {workspace}
+    if map and map:FindFirstChild("CityFolder") then table.insert(folders, map.CityFolder) end
+    if workspace:FindFirstChild("Buildings") then table.insert(folders, workspace.Buildings) end
+ 
+    for _, folder in pairs(folders) do
+         for _, model in pairs(folder:GetChildren()) do
+            if model:IsA("Model") and model ~= lp.Character then
+                local name = string.lower(model.Name)
+                if string.find(name, "kaiju") or model:FindFirstChild("Humanoid") then
+                    table.insert(targets, model)
+                end
+            end
+        end
+    end
+    return targets
+end
+
+RunService.RenderStepped:Connect(function()
+    local camera = workspace.CurrentCamera
+    if not _G.ESP_Enabled then
+        for model, _ in pairs(ESP_Cache) do ClearESP(model) end
+        return
+    end
+
+    local currentKaijus = GetKaijus()
+    local validModels = {}
+
+    for _, model in ipairs(currentKaijus) do
+        local root = model:FindFirstChild("HumanoidRootPart")
+        local hum = model:FindFirstChild("Humanoid")
+        
+        if root and hum and hum.Health > 0 then
+            validModels[model] = true
+             if not ESP_Cache[model] then
+                 ESP_Cache[model] = {}
+                 local hl = Instance.new("Highlight")
+                hl.Name = "KaijuESP"
+                hl.FillColor = Color3.fromRGB(255, 0, 0)
+                hl.FillTransparency = 0.35
+                hl.OutlineColor = Color3.fromRGB(255, 0, 0)
+                hl.OutlineTransparency = 0
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.Adornee = model
+                pcall(function() hl.Parent = CoreGui end)
+                if not hl.Parent then hl.Parent = PlayerGui end
+                 ESP_Cache[model].Highlight = hl
+
+                pcall(function()
+                    local tracer = Drawing.new("Line")
+                    tracer.Visible = false
+                    tracer.Color = Color3.fromRGB(255, 255, 255)
+                    tracer.Thickness = 1.5
+                    tracer.Transparency = 1
+                    ESP_Cache[model].Tracer = tracer
+                end)
+            end
+
+            if ESP_Cache[model].Tracer then
+                if _G.ESP_Tracers then
+                    local vector, onScreen = camera:WorldToViewportPoint(root.Position)
+                    if onScreen then
+                        ESP_Cache[model].Tracer.From = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y)
+                        ESP_Cache[model].Tracer.To = Vector2.new(vector.X, vector.Y)
+                        ESP_Cache[model].Tracer.Visible = true
+                    else
+                        ESP_Cache[model].Tracer.Visible = false
+                    end
+                else
+                    ESP_Cache[model].Tracer.Visible = false
+                end
+            end
+         else
+            ClearESP(model)
+        end
+    end
+
+    for model, _ in pairs(ESP_Cache) do
+        if not validModels[model] then
+              ClearESP(model)
+        end
+    end
+end)
+
+
+
+-- ==========================================
+-- [[ Advanced Auto Farm Bot ]]
+-- ==========================================
+local safeHeight = 10000
+local currentTarget = nil
+local lastWReset = tick()
+
+local smoothness = 0.12  
+local scanDelay = 0.02 
+local pvpRange = 35 
+local attackDist = 20
+
+local function getHorizontalDistance(pos1, pos2)
+    return (Vector2.new(pos1.X, pos1.Z) - Vector2.new(pos2.X, pos2.Z)).Magnitude
+end
+
+
+local function createHealingRoom(pos, customText)
+    local room = Instance.new("Model")
+    room.Name = "Acrocano_MegaSkyRoom"
+    room.Parent = workspace
+
+    local function createWall(name, size, position)
+        local wall = Instance.new("Part")
+        wall.Name = name
+        wall.Size = size
+        wall.Position = position
+        wall.Anchored = true
+        wall.Material = Enum.Material.Glass
+        wall.Color = Color3.fromRGB(0, 0, 0)
+        wall.Reflectance = 0.4
+        wall.Parent = room
+        return wall
+    end
+
+    createWall("Floor", Vector3.new(60, 1, 60), pos - Vector3.new(0, 4, 0))
+    createWall("Ceiling", Vector3.new(60, 1, 60), pos + Vector3.new(0, 45, 0))
+    createWall("BackWall", Vector3.new(60, 50, 1), pos + Vector3.new(0, 20, 30))
+    createWall("FrontWall", Vector3.new(60, 50, 1), pos + Vector3.new(0, 20, -30))
+    local sideWall = createWall("ImageWall", Vector3.new(1, 50, 60), pos + Vector3.new(30, 20, 0))
+    createWall("LeftWall", Vector3.new(1, 50, 60), pos + Vector3.new(-30, 20, 0))
+
+    local lightBall = Instance.new("Part")
+    lightBall.Name = "LightSource"
+    lightBall.Shape = Enum.PartType.Ball
+    lightBall.Size = Vector3.new(4, 4, 4)
+    lightBall.Position = pos + Vector3.new(0, 40, 0)
+    lightBall.Anchored = true
+    lightBall.Material = Enum.Material.SmoothPlastic
+    lightBall.Color = Color3.fromRGB(220, 220, 220)
+    lightBall.Parent = room
+
+    local light = Instance.new("PointLight")
+    light.Brightness = 1.2
+    light.Range = 70
+    light.Shadows = true
+    light.Parent = lightBall
+
+    local decal = Instance.new("Decal")
+    decal.Texture = "rbxassetid://101841356024516"
+    decal.Face = Enum.NormalId.Left
+    decal.Parent = sideWall
+
+    local sg = Instance.new("SurfaceGui")
+    sg.Face = Enum.NormalId.Left
+    sg.CanvasSize = Vector2.new(1024, 1024)
+    sg.Parent = sideWall
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0.2, 0)
+    label.Position = UDim2.new(0, 0, 0.8, 0)
+    label.BackgroundTransparency = 1
+    label.Text = customText or "acrocan0 Health Increase"
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Font = Enum.Font.Gotham
+    label.TextScaled = true
+    label.Parent = sg
+
+    return room
+end
+
+local function isTargetValid(b)
+    if not b or not b:IsA("Model") then return false end
+    local hrp = b:FindFirstChild("HumanoidRootPart")
+    if hrp and hrp:IsA("BasePart") then
+         if hrp.CanCollide == false then return false end
+    end
+    if b:GetPivot().Position.Y < 5 then return false end
+    return true
+end
+
+-- [[ موقع خفيف بدون GetPivot() ]]
+-- GetPivot() على Model بدون PrimaryPart يعيد حساب صندوق إحاطة لكل الأجزاء من جديد
+-- كل استدعاء - مكلف جدًا لما يصير يتكرر عشرات المرات بالثانية. نفضّل نرجع موقع
+-- جزء واحد خفيف (HumanoidRootPart للاعبين، BoundingBox للمباني) أسرع بكثير.
+local function getTargetPosition(model)
+    local hrp = model:FindFirstChild("HumanoidRootPart")
+    if hrp and hrp:IsA("BasePart") then return hrp.Position end
+    local bb = model:FindFirstChild("BoundingBox")
+    if bb and bb:IsA("BasePart") then return bb.Position end
+    if model:IsA("Model") then return model:GetPivot().Position end
+    local part = model:FindFirstChildWhichIsA("BasePart", true) -- Folder: أول جزء بداخله
+    return part and part.Position or Vector3.new(0, 0, 0)
+end
+
+-- [[ تجاهل مؤقت بعد الهجوم ]]
+-- بدل ما نحاول نتحقق من حالة المبنى الحقيقية بالّعبة (معقّد وغير موثوق)، أي مبنى
+-- نهاجمه نعتبره "خلصنا منه" ونتجاهله لمدة ثابتة، بغض النظر عن شكله أو حالته الفعلية.
+-- بعد ما تمر المدة، إذا شافه الفارم مرة ثانية يقدر يهاجمه عادي.
+local buildingCooldowns = {}
+setmetatable(buildingCooldowns, {__mode = "k"})
+local BUILDING_COOLDOWN = 30 -- ثواني
+
+local function isOnCooldown(b)
+    local lastHit = buildingCooldowns[b]
+    return lastHit and (tick() - lastHit) < BUILDING_COOLDOWN
+end
+
+-- [[ Hot Farm: فارم البوتات ]]
+-- البوتات = موديلات داخل workspace.Characters مو تابعة للاعب حقيقي ومو شخصيتك.
+-- (طبعنا الأسماء كلها في جدول واحد HB عشان ما نزيد عدد المتغيرات المحلية في السكربت)
+local lastTargetScan = 0 -- (لازم يتعرّف قبل HB عشان دوال HB تشوفه)
+local HB = {}
+HB.STUCK_SECONDS   = 10   -- واقف بمكانه كل هالمدة = علق -> يقتل نفسه
+HB.STUCK_DIST      = 3    -- أقل حركة تُحسب (studs)
+HB.SAME_BOT_LIMIT  = 60   -- Hot Farm: نفس البوت هالمدة = نغيّره
+HB.IGNORE_TIME     = 120  -- مدة تجاهل البوت اللي علّقنا معه
+HB.ignore          = setmetatable({}, {__mode = "k"}) -- بوت -> وقت انتهاء التجاهل
+HB.curBot          = nil  -- البوت اللي نقاتله الحين
+HB.curBotSince     = 0    -- من متى نقاتله
+HB.lastAttack      = 0    -- آخر مرة هاجمنا فيها (عشان ما نحسب الوقوف أثناء القتال تعليق)
+
+-- [[ لوحة المعلومات على الشاشة (زر 📊 جنب Hot Farm) ]]
+HB.showInfo        = false -- إظهار/إخفاء اللوحة
+HB.totalBots       = 0     -- كل البوتات الحية (بما فيهم المتجاهَلين) من آخر مسح
+HB.respStage       = ""    -- WAIT / SPACE / CLICK / ATLAS / "" (مرحلة الريسبن)
+HB.respUntil       = 0     -- وقت انتهاء انتظار الريسبن
+HB.respTry         = 0     -- رقم محاولة ضغط Space
+HB.stuckMode       = "OFF" -- OFF / PAUSED / ATTACK / MOVING / COUNT
+HB.stuckLastMove   = tick()-- آخر مرة تحرّك فيها اللاعب (لحساب وقت الانتحار)
+HB.log             = {}    -- آخر الأحداث
+
+function HB.logEvent(text)
+    table.insert(HB.log, 1, {text = text, at = tick()})
+    while #HB.log > 4 do table.remove(HB.log) end
+end
+
+function HB.notify(text)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {Title = "Hot Farm", Text = text, Duration = 3})
+    end)
+end
+
+function HB.isOwn(m)
+    local ch = lp.Character
+    if m == ch then return true end
+    if ch and (m:IsDescendantOf(ch) or ch:IsDescendantOf(m)) then return true end
+    local n = m.Name
+    return n == lp.Name or n == lp.DisplayName or n == tostring(lp.UserId)
+end
+
+function HB.belongsToPlayer(m)
+    if game.Players:GetPlayerFromCharacter(m) then return true end
+    for _, p in ipairs(game.Players:GetPlayers()) do
+        local n = m.Name
+        if n == p.Name or n == p.DisplayName or n == tostring(p.UserId) then return true end
+    end
+    return false
+end
+
+function HB.getBots()
+    local list = {}
+    local total = 0
+    local chars = workspace:FindFirstChild("Characters")
+    if not chars then HB.totalBots = 0; return list end
+    for _, m in ipairs(chars:GetChildren()) do
+        if (m:IsA("Model") or m:IsA("Folder")) and not HB.isOwn(m) and not HB.belongsToPlayer(m) then
+            local hum = m:FindFirstChildOfClass("Humanoid")
+            local ignoredUntil = HB.ignore[m]
+            local ignored = ignoredUntil and ignoredUntil > tick()
+            if not hum or hum.Health > 0 then total = total + 1 end
+            if (not hum or hum.Health > 0) and not ignored then table.insert(list, m) end
+        end
+    end
+    HB.totalBots = total
+    return list
+end
+
+-- أقرب بوت لموقع معيّن (مسافة أفقية X/Z)
+function HB.nearest(pos, skipSelfRadius)
+    local best, bestDist = nil, math.huge
+    for _, m in ipairs(HB.getBots()) do
+        local d = getHorizontalDistance(pos, getTargetPosition(m))
+        -- نتجاهل أي شي لازق فينا (احتمال يكون نسخة من شخصيتنا)
+        if d > (skipSelfRadius or 3) and d < bestDist then
+            best, bestDist = m, d
+        end
+    end
+    if not best and next(HB.ignore) ~= nil and not skipSelfRadius then
+        -- كل البوتات متجاهَلة: نلغي التجاهل عشان الفارم ما يوقف
+        for k in pairs(HB.ignore) do HB.ignore[k] = nil end
+        HB.logEvent("All bots ignored -> list cleared")
+        return HB.nearest(pos, 3.0001)
+    end
+    return best, bestDist
+end
+
+-- تلي بورت لجنب بوت محدد
+function HB.teleportTo(bot)
+    local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+    if not root or not bot then return false end
+    local bp = getTargetPosition(bot)
+    local away = Vector3.new(root.Position.X - bp.X, 0, root.Position.Z - bp.Z)
+    away = away.Magnitude > 1 and away.Unit or Vector3.new(0, 0, 1)
+    local standOff = math.max(8, (_G.AttackDistance or 20) * 0.5)
+    root.CFrame = CFrame.new(bp + away * standOff + Vector3.new(0, 3, 0))
+    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+    currentTarget = bot
+    HB.curBot = bot
+    HB.curBotSince = tick()
+    lastTargetScan = 0
+    return true
+end
+
+function HB.teleportNearest()
+    local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+    local bot = HB.nearest(root.Position)
+    if not bot then
+        HB.notify("ما لقيت بوتات في workspace.Characters")
+        return false
+    end
+    HB.teleportTo(bot)
+    HB.logEvent("Teleport to nearest bot")
+    HB.notify("تلي بورت لأقرب بوت (عدد البوتات: " .. #HB.getBots() .. ")")
+    return true
+end
+
+-- [[ قفزة بعد الهجوم ]]
+-- بعد ما يضرب مبنى، نحفظ مكانه. المبنى الجاي لازم يكون بعيد عن مكان المبنى
+-- اللي ضربناه بمسافة MIN_HOP_DIST على الأقل (إحداثيات العالم X/Z، مو الأيم).
+-- لو ما في ولا مبنى بهالمسافة، نرجع لأقرب مبنى عشان الفارم ما يوقف.
+local MIN_HOP_DIST = 100 -- متر
+local lastHitPos = nil
+
+local function updateGlobalTargets()
+    if tick() - lastTargetScan < 0.5 then return end 
+
+    lastTargetScan = tick()
+
+    local char = lp.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    
+    local rootPos = root.Position
+
+    -- Hot Farm: الهدف دايمًا أقرب بوت (ما نلتفت للأبراج ولا اللاعبين)
+    if _G.HotFarm then
+        local switched = false
+        -- نفس البوت أكثر من دقيقة = نتجاهله ونغيّره
+        if HB.curBot and tick() - HB.curBotSince >= HB.SAME_BOT_LIMIT then
+            HB.ignore[HB.curBot] = tick() + HB.IGNORE_TIME
+            HB.curBot = nil
+            switched = true
+            HB.notify("نفس البوت دقيقة كاملة، بنغيّره")
+            HB.logEvent("Same bot " .. HB.SAME_BOT_LIMIT .. "s -> ignored " .. HB.IGNORE_TIME .. "s")
+        end
+        local bot = HB.nearest(rootPos)
+        if bot ~= HB.curBot then
+            HB.curBot = bot; HB.curBotSince = tick()
+            if bot then HB.logEvent("New target: " .. string.sub(tostring(bot.Name), 1, 16)) end
+        end
+        currentTarget = bot
+        if switched and bot then task.spawn(HB.teleportTo, bot) end -- ننقل جنب البوت الجديد
+        return
+    end
+
+    local closestTarget = nil
+    local closestDist = math.huge 
+
+    for _, otherPlayer in pairs(game.Players:GetPlayers()) do
+        if otherPlayer ~= lp and otherPlayer.Character and otherPlayer.Character:FindFirstChild("HumanoidRootPart") then
+            local pRoot = otherPlayer.Character.HumanoidRootPart
+             local dist = getHorizontalDistance(rootPos, pRoot.Position)
+        
+            if dist < pvpRange then
+                 if dist < closestDist then
+                    closestDist = dist
+                    closestTarget = otherPlayer.Character
+                 end
+            end
+        end
+    end
+
+    if not closestTarget then
+        local buildings = workspace.Map and workspace.Map:FindFirstChild("RenderBuildings")
+        if buildings then
+            local fallbackTarget = nil
+            local fallbackDist = math.huge
+            for _, b in pairs(buildings:GetChildren()) do
+                if not b:FindFirstChild("0") and b.Name ~= "Tree_Pine" and not isOnCooldown(b) then
+                    local bPos = getTargetPosition(b)
+                    local dist = getHorizontalDistance(rootPos, bPos)
+                    -- المرشحون الأساسيون: بعيدين عن آخر مبنى انضرب بـ 100 متر على الأقل
+                    if not lastHitPos or getHorizontalDistance(lastHitPos, bPos) >= MIN_HOP_DIST then
+                        if dist < closestDist then
+                            closestDist = dist
+                            closestTarget = b
+                        end
+                    elseif dist < fallbackDist then
+                        fallbackDist = dist
+                        fallbackTarget = b
+                    end
+                end
+            end
+            -- ما لقينا أي مبنى بعيد كفاية: نكمل على الأقرب بدل ما يوقف الفارم
+            if not closestTarget then closestTarget = fallbackTarget end
+        end
+    end
+    currentTarget = closestTarget
+end
+
+
+RunService.RenderStepped:Connect(function()
+    local camera = workspace.CurrentCamera
+    local char = lp.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+
+    if not (_G.AutoFarm or _G.HotFarm) then
+        if camera and camera.CameraType == Enum.CameraType.Scriptable then
+            camera.CameraType = Enum.CameraType.Custom
+        end
+        return
+    end
+
+    if currentTarget and camera and root then
+        if camera.CameraType ~= Enum.CameraType.Scriptable then
+             camera.CameraType = Enum.CameraType.Scriptable
+        end
+        
+        local targetPos = getTargetPosition(currentTarget)
+        local camPos = root.Position + Vector3.new(0, 5, 0) - (root.CFrame.LookVector * 120)
+        local targetCFrame = CFrame.lookAt(camPos, targetPos)
+        camera.CFrame = targetCFrame 
+  
+         local bodyLook = CFrame.lookAt(root.Position, Vector3.new(targetPos.X, root.Position.Y, targetPos.Z))
+         root.CFrame = bodyLook 
+    else
+        if camera and camera.CameraType == Enum.CameraType.Scriptable then
+            camera.CameraType = Enum.CameraType.Custom
+        end
+    end
+end)
+
+-- [[ Noclip للفارم العادي فقط (AutoFarm): يخلي الشخصية تخترق الجدران وما تعلق بين المباني ]]
+-- ما يشتغل مع Hot Farm. الـ Humanoid يظل واقف على الأرض لأنه يعتمد على raycast مو على التصادم.
+local noclipParts = {}
+local function setNoclip(char, on)
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            if on then
+                if part.CanCollide then
+                    noclipParts[part] = true
+                    part.CanCollide = false
+                end
+            elseif noclipParts[part] then
+                part.CanCollide = true
+                noclipParts[part] = nil
+            end
+        end
+    end
+end
+
+RunService.Stepped:Connect(function()
+    local char = lp.Character
+    if _G.AutoFarm and not _G.HotFarm then
+        setNoclip(char, true)
+    elseif next(noclipParts) then
+        -- الفارم انطفى: نرجّع التصادم للأجزاء اللي عطّلناها
+        setNoclip(char, false)
+        table.clear(noclipParts)
+    end
+end)
+
+local function autoAttack()
+    for i = 1, 3 do
+        local key = (i == 1 and Enum.KeyCode.One) or (i == 2 and Enum.KeyCode.Two) or Enum.KeyCode.Three
+        vim:SendKeyEvent(true, key, false, game)
+        task.wait(0.01)
+        vim:SendKeyEvent(false, key, false, game)
+        task.wait(0.35) 
+    end
+end
+
+task.spawn(function()
+    while true do
+        if _G.AutoFarm or _G.HotFarm then
+                updateGlobalTargets()
+                 local char = lp.Character
+                 local root = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+            
+                if root and hum and hum.Health > 0 then
+                      if currentTarget then
+                         local dist = getHorizontalDistance(root.Position, getTargetPosition(currentTarget))
+                        if dist < _G.AttackDistance then
+                             vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+                               HB.lastAttack = tick()
+                               autoAttack()
+                               -- نعتبر المبنى انضرب/خلصنا منه، نتجاهله 30 ثانية (ما نطبّقها على لاعبين PVP)
+                               if currentTarget and not _G.HotFarm and not currentTarget:FindFirstChild("HumanoidRootPart") then
+                                   buildingCooldowns[currentTarget] = tick()
+                                   lastHitPos = getTargetPosition(currentTarget) -- نحفظ مكان المبنى اللي ضربناه
+                                   currentTarget = nil
+                                   lastTargetScan = 0 -- نعيد البحث فورًا عن مبنى بعيد
+                               end
+                        else
+                              if tick() - lastWReset >= 40 then
+                                 vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+                                task.wait(0.05)
+                                 lastWReset = tick()
+                                  end
+                            vim:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+                        end
+                    else
+                           vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+                    end
+                end
+        else
+             vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+        end
+        task.wait(scanDelay)
+    end
+end)
+
+-- ==========================================
+-- [[ HOT FARM: ريسبن فوري على ATLAS بعد كل موت ]]
+-- ==========================================
+-- مفعّل من زر "Hot Farm" في صفحة الفارم. إذا شغّال:
+--   1) أول ما تموت يضغط Space فورًا (بدون انتظار) ويكرر الضغط لين تظهر شخصية جديدة.
+--   2) أول ما تظهر الشخصية الجديدة ينقلها على نقطة سباون من منطقة ATLAS.
+--   3) يشغّل تأثير نار/وميض عند كل ريسبن.
+-- نقاط السباون تتقرأ من workspace.Map.ScriptedParts.SpawnPoints.Atlas،
+-- ولو ما انوجدت نستخدم الإحداثيات المحفوظة من ملف الـ Map.
+-- ملاحظة: كل مناطق اللعبة على ارتفاع Y ≈ 2148-2200، يعني هذا الارتفاع طبيعي مو سما.
+_G.HotFarm = false
+
+local Debris = game:GetService("Debris")
+
+local ATLAS_FALLBACK_SPAWNS = {
+    Vector3.new(1105.021, 2148.193, -652.128),
+    Vector3.new(770.421,  2148.193, -199.528),
+    Vector3.new(1144.821, 2148.193, -120.328),
+    Vector3.new(1263.021, 2148.193,   48.172),
+}
+
+local function getAtlasSpawnPositions()
+    local list = {}
+    pcall(function()
+        local atlas = workspace.Map.ScriptedParts.SpawnPoints.Atlas
+        for _, p in ipairs(atlas:GetChildren()) do
+            if p:IsA("BasePart") then table.insert(list, p.Position) end
+        end
+    end)
+    if #list == 0 then list = ATLAS_FALLBACK_SPAWNS end
+    return list
+end
+
+-- تأثير الريسبن: انفجار نار + حلقة نيون + وميض شاشة سريع
+local function playHotRespawnEffect(char)
+    pcall(function()
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local att = Instance.new("Attachment")
+            att.Parent = hrp
+
+            local fire = Instance.new("ParticleEmitter")
+            fire.Texture = "rbxasset://textures/particles/fire_main.dds"
+            fire.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 120)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 120, 20)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(180, 20, 0)),
+            })
+            fire.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 4), NumberSequenceKeypoint.new(1, 0)})
+            fire.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1)})
+            fire.Lifetime = NumberRange.new(0.6, 1.2)
+            fire.Speed = NumberRange.new(14, 28)
+            fire.SpreadAngle = Vector2.new(180, 180)
+            fire.LightEmission = 1
+            fire.Rate = 0
+            fire.Parent = att
+            fire:Emit(70)
+
+            local light = Instance.new("PointLight")
+            light.Color = Color3.fromRGB(255, 140, 40)
+            light.Brightness = 6
+            light.Range = 30
+            light.Parent = hrp
+            TweenService:Create(light, TweenInfo.new(1), {Brightness = 0}):Play()
+
+            local ring = Instance.new("Part")
+            ring.Anchored = true
+            ring.CanCollide = false
+            ring.CanQuery = false
+            ring.Material = Enum.Material.Neon
+            ring.Color = Color3.fromRGB(255, 130, 30)
+            ring.Shape = Enum.PartType.Cylinder
+            ring.Size = Vector3.new(0.3, 4, 4)
+            ring.CFrame = CFrame.new(hrp.Position - Vector3.new(0, 2.5, 0)) * CFrame.Angles(0, 0, math.rad(90))
+            ring.Parent = workspace
+            TweenService:Create(ring, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                {Size = Vector3.new(0.3, 40, 40), Transparency = 1}):Play()
+
+            Debris:AddItem(att, 2)
+            Debris:AddItem(light, 2)
+            Debris:AddItem(ring, 1)
+        end
+    end)
+
+    pcall(function()
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "HotFarmFlash"
+        gui.IgnoreGuiInset = true
+        gui.DisplayOrder = 2147483646
+        gui.ResetOnSpawn = false
+        gui.Parent = pgui
+        local f = Instance.new("Frame", gui)
+        f.Size = UDim2.new(1, 0, 1, 0)
+        f.BackgroundColor3 = Color3.fromRGB(255, 120, 20)
+        f.BackgroundTransparency = 0.55
+        f.BorderSizePixel = 0
+        TweenService:Create(f, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {BackgroundTransparency = 1}):Play()
+        Debris:AddItem(gui, 0.8)
+    end)
+end
+
+-- ينقل الشخصية الجديدة لـ ATLAS فورًا، وإذا اللعبة رجّعتها لمكان ثاني يعيد النقل
+local _lastHotTeleport = 0
+local function teleportToAtlas(char)
+    if tick() - _lastHotTeleport < 5 then return end -- نمنع نقلتين لنفس الريسبن
+    _lastHotTeleport = tick()
+    local hrp = char:WaitForChild("HumanoidRootPart", 10)
+    if not hrp then return end
+
+    local spawns = getAtlasSpawnPositions()
+    local dest = spawns[math.random(1, #spawns)] + Vector3.new(0, 3, 0)
+    local deadline = tick() + 4 -- نحاول 4 ثواني كحد أقصى
+
+    local function horizDist()
+        return (Vector3.new(hrp.Position.X, 0, hrp.Position.Z) - Vector3.new(dest.X, 0, dest.Z)).Magnitude
+    end
+
+    local effectPlayed = false
+    while tick() < deadline and _G.HotFarm and hrp.Parent do
+        if horizDist() > 60 then
+            hrp.CFrame = CFrame.new(dest)
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            if not effectPlayed then
+                effectPlayed = true
+                task.spawn(playHotRespawnEffect, char)
+            end
+        elseif effectPlayed then
+            -- وصلنا والمكان ثابت: نخلّي المحاولة تكمل نص ثانية بس للتأكد ثم نوقف
+            task.wait(0.5)
+            if horizDist() <= 60 then return end
+        end
+        RunService.Heartbeat:Wait()
+    end
+end
+
+local _autoRespawnActive = false
+local _charGeneration = 0          -- يزيد مع كل شخصية جديدة (نعرف منه إن الريسبن تم)
+local HOT_RESPAWN_DELAY = 5        -- ثواني الانتظار بعد الموت قبل ضغط Space (Hot Farm)
+local NORMAL_RESPAWN_DELAY = 3     -- الفارم العادي
+
+local function pressSpace()
+    vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+    task.wait(0.1)
+    vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+end
+
+-- ==========================================
+-- شاشة الموت (DEFEATED): PlayerGui.NewUI.DeathScreen.DeathScreenHolder
+-- ظهورها = الشخصية ماتت. فيها زر HolderRespawnNearby ([SPACE]) وزر HolderReturnToMenu.
+-- ==========================================
+local function getDeathHolder()
+    local ok, holder = pcall(function() return pgui.NewUI.DeathScreen.DeathScreenHolder end)
+    if ok and holder then return holder end
+    return nil
+end
+
+local function isDeathScreenVisible()
+    local h = getDeathHolder()
+    if not h then return false end
+    local cur = h
+    while cur and cur ~= pgui do
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+        cur = cur.Parent
+    end
+    return true
+end
+
+-- بديل لو Space ما اشتغل: نضغط زر RESPAWN نفسه (إشارة مباشرة، أو ماوس على مركزه)
+local function clickRespawnButton()
+    local h = getDeathHolder()
+    local btn = h and h:FindFirstChild("HolderRespawnNearby")
+    if not btn then return end
+
+    if firesignal then
+        local ok = pcall(function() firesignal(btn.MouseButton1Click) end)
+        if ok then return end
+    end
+
+    local x = btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2
+    local y = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2
+    local sg = nil
+    local cur = btn.Parent
+    while cur and cur ~= game do
+        if cur:IsA("ScreenGui") then sg = cur end -- أبعد ScreenGui = اللي يحدد الإزاحة
+        cur = cur.Parent
+    end
+    if sg and not sg.IgnoreGuiInset then
+        local inset = game:GetService("GuiService"):GetGuiInset()
+        x = x + inset.X
+        y = y + inset.Y
+    end
+    pcall(function()
+        vim:SendMouseMoveEvent(x, y, game)
+        task.wait(0.05)
+        vim:SendMouseButtonEvent(x, y, 0, true, game, 1)
+        task.wait(0.05)
+        vim:SendMouseButtonEvent(x, y, 0, false, game, 1)
+    end)
+end
+
+local function onCharacterDied(generation)
+    if not (_G.AutoFarm or _G.HotFarm) then return end
+    if _autoRespawnActive then return end
+    _autoRespawnActive = true
+
+    vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+
+    -- ننتظر بعد ظهور شاشة الموت (5 ثواني للـ Hot Farm) ثم نضغط Space
+    local respDelay = _G.HotFarm and HOT_RESPAWN_DELAY or NORMAL_RESPAWN_DELAY
+    HB.respStage, HB.respUntil, HB.respTry = "WAIT", tick() + respDelay, 0
+    HB.logEvent("Died -> respawn in " .. respDelay .. "s")
+    task.wait(respDelay)
+
+    local t0 = tick()
+    local respawned = false
+    local sawScreen = false
+    while (_G.AutoFarm or _G.HotFarm) and tick() - t0 < 20 do
+        if _charGeneration ~= generation then respawned = true; break end -- شخصية جديدة ظهرت
+        if isDeathScreenVisible() then sawScreen = true
+        elseif sawScreen then break end                                    -- الشاشة ظهرت ثم اختفت = تم الريسبن
+        HB.respStage = "SPACE"; HB.respTry = HB.respTry + 1
+        pressSpace()
+        task.wait(1)
+        -- لو الشاشة لسا ظاهرة بعد Space، نضغط زر RESPAWN نفسه
+        if _charGeneration == generation and isDeathScreenVisible() then
+            HB.respStage = "CLICK"
+            clickRespawnButton()
+        end
+        task.wait(1)
+    end
+
+    -- إذا الريسبن تم بدون ما تتولد شخصية جديدة (اللعبة تعيد استخدام نفس الشخصية)
+    -- ننتظر الشخصية تصير حية وننقلها لـ ATLAS
+    if _G.HotFarm and not respawned and _charGeneration == generation then
+        local t1 = tick()
+        while tick() - t1 < 8 do
+            local ch = lp.Character
+            local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+            if hm and hm.Health > 0 and ch:FindFirstChild("HumanoidRootPart") then
+                HB.respStage = "ATLAS"
+                HB.logEvent("Teleport -> Atlas")
+                teleportToAtlas(ch)
+                HB.respStage = ""
+                break
+            end
+            task.wait(0.2)
+        end
+    end
+
+    if HB.respStage ~= "ATLAS" then HB.respStage = "" end
+    _autoRespawnActive = false
+end
+
+-- مراقب شاشة الموت: أول ما تظهر نبدأ نظام الريسبن
+task.spawn(function()
+    local wasVisible = false
+    while true do
+        local vis = isDeathScreenVisible()
+        if vis and not wasVisible and (_G.AutoFarm or _G.HotFarm) then
+            task.spawn(onCharacterDied, _charGeneration)
+        end
+        wasVisible = vis
+        task.wait(0.25)
+    end
+end)
+
+local function connectDeathRespawn(character)
+    local hum = character:WaitForChild("Humanoid", 5)
+    if not hum then return end
+    local generation = _charGeneration
+
+    -- نلتقط الموت بطريقتين: حدث Died، أو نزول الصحة إلى 0 (بعض الألعاب ما تطلق Died)
+    hum.Died:Connect(function() onCharacterDied(generation) end)
+    hum:GetPropertyChangedSignal("Health"):Connect(function()
+        if hum.Health <= 0 then onCharacterDied(generation) end
+    end)
+end
+
+if lp.Character then
+    connectDeathRespawn(lp.Character)
+end
+
+lp.CharacterAdded:Connect(function(char)
+    _charGeneration = _charGeneration + 1
+    _autoRespawnActive = false
+    connectDeathRespawn(char)
+    HB.logEvent("Respawned")
+    if _G.HotFarm then
+        HB.respStage = "ATLAS"
+        HB.logEvent("Teleport -> Atlas")
+        task.spawn(function()
+            teleportToAtlas(char)
+            if HB.respStage == "ATLAS" then HB.respStage = "" end
+        end)
+    else
+        HB.respStage = ""
+    end
+end)
+
+-- ==========================================
+-- [[ مضاد التعليق: واقف 10 ثواني بالفارم = علق -> يقتل نفسه ]]
+-- يشتغل مع الفارم العادي وHot Farm. الوقوف أثناء الهجوم (آخر 3 ثواني) ما يُحسب تعليق.
+-- ==========================================
+task.spawn(function()
+    local lastPos, lastMove, gen = nil, tick(), _charGeneration
+    while true do
+        task.wait(0.5)
+        local ch = lp.Character
+        local root = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        local now = tick()
+
+        if not (_G.AutoFarm or _G.HotFarm) or not root or not hum or hum.Health <= 0
+            or isDeathScreenVisible() or gen ~= _charGeneration then
+            gen = _charGeneration
+            lastPos, lastMove = nil, now
+            HB.stuckMode = (_G.AutoFarm or _G.HotFarm) and "PAUSED" or "OFF"
+        elseif not lastPos
+            or (root.Position - lastPos).Magnitude > HB.STUCK_DIST
+            or now - HB.lastAttack < 3 then
+            lastPos, lastMove = root.Position, now
+            HB.stuckMode = (now - HB.lastAttack < 3) and "ATTACK" or "MOVING"
+        elseif now - lastMove >= HB.STUCK_SECONDS then
+            lastPos, lastMove = nil, now
+            HB.stuckMode = "PAUSED"
+            HB.logEvent("Stuck " .. HB.STUCK_SECONDS .. "s -> self-kill")
+            HB.notify("علق " .. HB.STUCK_SECONDS .. " ثواني، بيقتل نفسه")
+            pcall(function() hum.Health = 0 end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Dead) end)
+        else
+            HB.stuckMode = "COUNT"
+        end
+        HB.stuckLastMove = lastMove
+    end
+end)
+
+-- ==========================================
+-- [[ UI Configuration ]]
+-- ==========================================
+local ScreenGui = Instance.new("ScreenGui", pgui)
+ScreenGui.Name = "AcroLangHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ScreenInsets = Enum.ScreenInsets.None
+ScreenGui.DisplayOrder = 2147483647
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local ClickSound = Instance.new("Sound", SoundService)
+ClickSound.SoundId = "rbxassetid://6176545137"
+ClickSound.Volume = 1
+local OpenSound = Instance.new("Sound", SoundService)
+OpenSound.SoundId = "rbxassetid://102250334662256"
+OpenSound.Volume = 0.4
+
+local function ApplyResponsiveScale(guiElement)
+    local uiScale = Instance.new("UIScale", guiElement)
+    local function UpdateScale()
+        local cam = workspace.CurrentCamera
+        if cam then
+            local viewport = cam.ViewportSize
+            local baseRes = Vector2.new(1280, 720)
+            local scale = math.min(viewport.X / baseRes.X, viewport.Y / baseRes.Y)
+            uiScale.Scale = math.clamp(scale * 1.3, 1.0, 6.25)
+        end
+    end
+    local cam = workspace.CurrentCamera
+    if cam then cam:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale) end
+    UpdateScale()
+end
+
+-- ==========================================
+-- [[ النص المحدث (الحل النهائي لمشكلة الجودة) ]]
+-- ==========================================
+local function SafeTextScale(obj, optimalSize)
+    if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+        local targetSize = math.floor(optimalSize * 2.0)
+        obj.TextScaled = false
+        obj.RichText = true
+        obj.TextSize = targetSize
+        local constraint = obj:FindFirstChildOfClass("UITextSizeConstraint")
+        if constraint then constraint:Destroy() end
+    end
+end
+
+-- ==========================================
+-- [[ SMART ANIMATE BUTTON ]]
+-- ==========================================
+local function AnimateButton(btn, clickCallback, isColorSquare)
+    local uiScale = btn:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", btn)
+    local tweenInfoSlow = TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+    local tweenInfoPress = TweenInfo.new(0.1, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+
+    local activeScaleTween = nil
+    local activeBtnTween = nil
+
+    local function playTween(targetScale, targetBgTrans, targetTextTrans, speedInfo)
+        if activeScaleTween then activeScaleTween:Cancel() end
+        if activeBtnTween then activeBtnTween:Cancel() end
+
+        activeScaleTween = TweenService:Create(uiScale, speedInfo, {Scale = targetScale})
+        activeBtnTween = TweenService:Create(btn, speedInfo, {
+            BackgroundTransparency = targetBgTrans,
+            TextTransparency = targetTextTrans
+        })
+
+        activeScaleTween:Play()
+        activeBtnTween:Play()
+    end
+
+    local isImage = btn:IsA("ImageButton")
+    local baseBg = isImage and 1 or 0.90   
+    local hoverBg = isImage and 1 or 0.96 
+    local pressBg = isImage and 1 or 1.0  
+    
+    if not isImage then
+        btn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+        btn.BackgroundTransparency = baseBg
+    end
+
+    btn.MouseEnter:Connect(function() 
+        local isActive = btn:GetAttribute("IsActive")
+        local targetScale = isActive and 1.10 or 1.04
+        local targetBg = isActive and 1 or hoverBg 
+        playTween(targetScale, targetBg, 0, tweenInfoSlow) 
+    end)
+    
+    btn.MouseLeave:Connect(function() 
+        local isActive = btn:GetAttribute("IsActive")
+        local targetScale = isActive and 1.10 or 1.0
+        local targetBg = isActive and 1 or baseBg 
+        playTween(targetScale, targetBg, 0, tweenInfoSlow) 
+    end)
+    
+    btn.MouseButton1Down:Connect(function() 
+        local isActive = btn:GetAttribute("IsActive")
+        local targetScale = isActive and 1.05 or 0.94
+        playTween(targetScale, pressBg, 0.1, tweenInfoPress) 
+    end)
+    
+    btn.MouseButton1Up:Connect(function() 
+        local isActive = btn:GetAttribute("IsActive")
+        local targetScale = isActive and 1.10 or 1.04
+        playTween(targetScale, hoverBg, 0, tweenInfoSlow) 
+    end)
+
+    btn.MouseButton1Click:Connect(function()
+        ClickSound:Play()
+        if clickCallback then clickCallback() end
+    end)
+end
+
+
+-- ==========================================
+-- [[ Joystick System ]]
+-- ==========================================
+local GrayGui = nil
+local activeTouch = nil
+local moveDir = Vector3.new(0,0,0)
+local Controls = nil
+
+local function SetMoveVector(vec)
+     pcall(function()
+         if not Controls then Controls = require(lp:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls() end
+         local activeController = Controls:GetActiveController()
+        if activeController then activeController.moveVector = vec end
+    end)
+end
+
+local function ApplyJoystickSettings()
+    if GrayGui and GrayGui:FindFirstChild("TouchBlocker") then
+         local main = GrayGui.TouchBlocker.MainFrame
+         main.Size = UDim2.new(0, _G_settings.JoySize, 0, _G_settings.JoySize)
+         main.Position = UDim2.new(0, _G_settings.JoyPosX, 0.5, _G_settings.JoyPosY)
+         local stick = main.Stick
+        local half = _G_settings.JoySize / 2
+         stick.Size = UDim2.new(0, half, 0, half)
+         if not activeTouch then
+            stick.Position = UDim2.new(0.5, -half/2, 0.5, -half/2)
+         end
+     end
+end
+
+local function stopMoving()
+    activeTouch = nil
+    moveDir = Vector3.new(0,0,0)
+    if GrayGui and GrayGui:FindFirstChild("TouchBlocker") then
+        local stick = GrayGui.TouchBlocker.MainFrame.Stick
+        local half = _G_settings.JoySize / 2
+        stick:TweenPosition(UDim2.new(0.5, -half/2, 0.5, -half/2), "Out", "Back", 0.1)
+    end
+    SetMoveVector(Vector3.new(0, 0, 0))
+end
+
+local function setupGrayJoy()
+    local sg = Instance.new("ScreenGui", pgui)
+    sg.Name = "Gray_Movement"
+    sg.DisplayOrder = -100
+    sg.Enabled = false
+    sg.ResetOnSpawn = false 
+    sg.IgnoreGuiInset = true 
+    sg.ScreenInsets = Enum.ScreenInsets.None
+     
+    local touchBlocker = Instance.new("Frame", sg)
+     touchBlocker.Name = "TouchBlocker"
+     touchBlocker.Size = UDim2.new(0, 400, 0, 180)
+    touchBlocker.Position = UDim2.new(0, 10, 1, -200)
+    touchBlocker.BackgroundTransparency = 1
+    touchBlocker.ZIndex = -10
+    touchBlocker.Active = true 
+    
+    local main = Instance.new("Frame", touchBlocker)
+    main.Name = "MainFrame"
+    main.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    main.BackgroundTransparency = 0.80
+    main.ZIndex = -9
+    main.Active = true 
+     Instance.new("UICorner", main).CornerRadius = UDim.new(1, 0)
+    ApplyResponsiveScale(touchBlocker) 
+  
+    local stick = Instance.new("Frame", main)
+    stick.Name = "Stick"
+    stick.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    stick.BackgroundTransparency = 0.80
+    stick.ZIndex = -8
+    Instance.new("UICorner", stick).CornerRadius = UDim.new(1, 0)
+
+    GrayGui = sg
+    ApplyJoystickSettings()
+
+    main.InputBegan:Connect(function(input)
+         if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            activeTouch = input
+            local center = main.AbsolutePosition + (main.AbsoluteSize / 2)
+            local diff = Vector2.new(input.Position.X - center.X, input.Position.Y - center.Y)
+            local limit = main.AbsoluteSize.X / 2
+            local dist = math.min(diff.Magnitude, limit)
+            if dist > 0.05 then
+                  local dir = diff.Unit
+                 SetMoveVector(Vector3.new(dir.X * (dist/limit), 0, dir.Y * (dist/limit)))
+             end
+         end
+    end)
+   
+    UserInputService.InputChanged:Connect(function(input)
+        if input == activeTouch and sg.Enabled then
+             local center = main.AbsolutePosition + (main.AbsoluteSize / 2)
+             local diff = Vector2.new(input.Position.X - center.X, input.Position.Y - center.Y)
+            local limit = main.AbsoluteSize.X / 2
+            local dist = math.min(diff.Magnitude, limit)
+            local dir = diff.Unit
+            local half = _G_settings.JoySize / 2
+            stick.Position = UDim2.new(0.5, (dir.X * dist) - half/2, 0.5, (dir.Y * dist) - half/2)
+   
+             if dist > 0.05 then 
+                 SetMoveVector(Vector3.new(dir.X * (dist/limit), 0, dir.Y * (dist/limit))) 
+            else 
+                 SetMoveVector(Vector3.new(0, 0, 0)) 
+            end
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input) if input == activeTouch then stopMoving() end end)
+     UserInputService.WindowFocusReleased:Connect(stopMoving)
+   
+    return sg
+end
+
+local function UpdateGrayMovementState()
+    local shouldBeActive  = _G_settings.CustomJoystick
+    local touchGui = pgui:FindFirstChild("TouchGui")
+    local function toggleDefaultThumbstick(visible)
+        if touchGui then
+             local frame = touchGui:FindFirstChild("TouchControlFrame")
+            if frame then
+                  for _, v in pairs(frame:GetChildren()) do
+                     if string.find(v.Name, "Thumbstick") then
+                        for _, desc in pairs(v:GetDescendants()) do if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then desc.ImageTransparency = visible and 0 or 1 end end
+                         v.BackgroundTransparency = 1
+                     end
+                   end
+            end
+         end
+    end
+    if shouldBeActive then
+        toggleDefaultThumbstick(false)
+        if not GrayGui then GrayGui = setupGrayJoy() end
+         GrayGui.Enabled = true
+         ApplyJoystickSettings()
+    else
+        toggleDefaultThumbstick(true)
+        if GrayGui and GrayGui.Enabled then GrayGui.Enabled = false; stopMoving() end
+    end
+end
+
+-- ==========================================
+-- [[ User Interface (UI) Multi Language System ]]
+-- ==========================================
+local UI_Elements = {}
+
+local Translations = {
+    EN = { 
+        Sys = "System", PlayerTab = "Player", Bot = "Bot Script", ESPTab = "ESP", Cred = "Credits", FPS = "FPS Unlocker", ShowFPS = "FPS Counter: ", ON = "ON", OFF = "OFF", NoFx = "Remove Effects", CustomJoyBtn = "White Joystick: ", AutoFarmBtn = "Auto Farm: ", DoubleSpeedBtn = "CFrame Speed: ", SpeedScaleBtn = "Speed Level (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Tracers (Lines): ",
+        LangTitle = "LANGUAGES", UISizeTitle = "UI SIZE", AnimTitle = "ANIMATIONS", ColorTitle = "COLORS", SetTitle = "SETTINGS", PerfTitle = "PERFORMANCE", PlayerSetTitle = "PLAYER SETTINGS", EspSetTitle = "KAIJU ESP SETTINGS", FarmSetTitle = "AUTO FARM SETTINGS",
+        Anim1 = "Animation: Glow (v1)", Anim2 = "Animation: Vortex (v2)", Anim3 = "Animation: Sun (v3)", ThemeBlue = "Theme: Blue", ThemeRed = "Theme: Red", ThemeDarkRed = "Theme: Dark Red",
+        JoySize = "Joy Size", JoyX = "Joy X Position", JoyY = "Joy Y Position"
+    },
+    AR = { 
+        Sys = "النظام", PlayerTab = "اللاعب", Bot = "البوت", ESPTab = "كشف الأماكن", Cred = "الحقوق", FPS = "فتح الفريمات", ShowFPS = "عداد الفريمات: ", ON = "مفعل", OFF = "معطل", NoFx = "إزالة التأثيرات", CustomJoyBtn = "عصا تحكم بيضاء: ", AutoFarmBtn = "تجميع تلقائي: ", DoubleSpeedBtn = "سرعة CFrame: ", SpeedScaleBtn = "مستوى السرعة (1-10): ", ESPBtn = "كشف الكايجو: ", ESPTracersBtn = "خطوط التتبع: ",
+        LangTitle = "اللغات", UISizeTitle = "حجم الواجهة", AnimTitle = "التأثيرات الحركية", ColorTitle = "الألوان", SetTitle = "الإعدادات", PerfTitle = "الأداء", PlayerSetTitle = "إعدادات اللاعب", EspSetTitle = "إعدادات كشف الأماكن", FarmSetTitle = "إعدادات التجميع التلقائي",
+        Anim1 = "تأثير: توهج (v1)", Anim2 = "تأثير: دوامة (v2)", Anim3 = "تأثير: شمس (v3)", ThemeBlue = "اللون: أزرق", ThemeRed = "اللون: أحمر", ThemeDarkRed = "اللون: أحمر غامق",
+        JoySize = "حجم العصا", JoyX = "موقع العصا X", JoyY = "موقع العصا Y"
+    },
+    ES = { 
+        Sys = "Sistema", PlayerTab = "Jugador", Bot = "Bot Script", ESPTab = "ESP", Cred = "Créditos", FPS = "Desbloquear FPS", ShowFPS = "Contador FPS: ", ON = "ENCENDIDO", OFF = "APAGADO", NoFx = "Quitar Efectos", CustomJoyBtn = "Joystick Blanco: ", AutoFarmBtn = "Auto Farm: ", DoubleSpeedBtn = "Velocidad CFrame: ", SpeedScaleBtn = "Nivel de Velocidad (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Líneas (Tracers): ",
+        LangTitle = "IDIOMAS", UISizeTitle = "TAMAÑO DE UI", AnimTitle = "ANIMACIONES", ColorTitle = "COLORES", SetTitle = "AJUSTES", PerfTitle = "RENDIMIENTO", PlayerSetTitle = "AJUSTES DEL JUGADOR", EspSetTitle = "AJUSTES DE ESP KAIJU", FarmSetTitle = "AJUSTES DE AUTO FARM",
+        Anim1 = "Animación: Brillo (v1)", Anim2 = "Animación: Vórtice (v2)", Anim3 = "Animación: Sol (v3)", ThemeBlue = "Tema: Azul", ThemeRed = "Tema: Rojo", ThemeDarkRed = "Tema: Rojo Oscuro",
+        JoySize = "Tamaño Joystick", JoyX = "Posición X", JoyY = "Posición Y"
+    },
+    FR = { 
+        Sys = "Système", PlayerTab = "Joueur", Bot = "Bot Script", ESPTab = "ESP", Cred = "Crédits", FPS = "Débloquer FPS", ShowFPS = "Compteur FPS: ", ON = "ALLUMÉ", OFF = "ÉTEINT", NoFx = "Supprimer Effets", CustomJoyBtn = "Joystick Blanc: ", AutoFarmBtn = "Auto Farm: ", DoubleSpeedBtn = "Vitesse CFrame: ", SpeedScaleBtn = "Niveau Vitesse (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Traceurs (Lignes): ",
+        LangTitle = "LANGUES", UISizeTitle = "TAILLE DE L'UI", AnimTitle = "ANIMATIONS", ColorTitle = "COULEURS", SetTitle = "PARAMÈTRES", PerfTitle = "PERFORMANCES", PlayerSetTitle = "PARAMÈTRES DU JOUEUR", EspSetTitle = "PARAMÈTRES ESP KAIJU", FarmSetTitle = "PARAMÈTRES AUTO FARM",
+        Anim1 = "Animation: Éclat (v1)", Anim2 = "Animation: Vortex (v2)", Anim3 = "Animation: Soleil (v3)", ThemeBlue = "Thème: Bleu", ThemeRed = "Thème: Rouge", ThemeDarkRed = "Thème: Rouge Foncé",
+        JoySize = "Taille Joystick", JoyX = "Position X", JoyY = "Position Y"
+    },
+    DE = { 
+        Sys = "System", PlayerTab = "Spieler", Bot = "Bot Script", ESPTab = "ESP", Cred = "Credits", FPS = "FPS Entsperren", ShowFPS = "FPS Zähler: ", ON = "AN", OFF = "AUS", NoFx = "Effekte Entfernen", CustomJoyBtn = "Weißer Joystick: ", AutoFarmBtn = "Auto Farm: ", DoubleSpeedBtn = "CFrame Geschwindigkeit: ", SpeedScaleBtn = "Geschwindigkeit (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Linien (Tracers): ",
+        LangTitle = "SPRACHEN", UISizeTitle = "UI GRÖSSE", AnimTitle = "ANIMATIONEN", ColorTitle = "FARBEN", SetTitle = "EINSTELLUNGEN", PerfTitle = "LEISTUNG", PlayerSetTitle = "SPIELEREINSTELLUNGEN", EspSetTitle = "KAIJU ESP EINSTELLUNGEN", FarmSetTitle = "AUTO FARM EINSTELLUNGEN",
+        Anim1 = "Animation: Glühen (v1)", Anim2 = "Animation: Wirbel (v2)", Anim3 = "Animation: Sonne (v3)", ThemeBlue = "Thema: Blau", ThemeRed = "Thema: Rot", ThemeDarkRed = "Thema: Dunkelrot",
+        JoySize = "Joystick Größe", JoyX = "X Position", JoyY = "Y Position"
+    },
+    JA = { 
+        Sys = "システム", PlayerTab = "プレイヤー", Bot = "ボット", ESPTab = "ESP", Cred = "クレジット", FPS = "FPSロック解除", ShowFPS = "FPSカウンター: ", ON = "オン", OFF = "オフ", NoFx = "エフェクト削除", CustomJoyBtn = "白いジョイスティック: ", AutoFarmBtn = "自動ファーム: ", DoubleSpeedBtn = "CFrameスピード: ", SpeedScaleBtn = "スピードレベル (1-10): ", ESPBtn = "怪獣 ESP: ", ESPTracersBtn = "トレーサー (線): ",
+        LangTitle = "言語", UISizeTitle = "UI サイズ", AnimTitle = "アニメーション", ColorTitle = "色", SetTitle = "設定", PerfTitle = "パフォーマンス", PlayerSetTitle = "プレイヤー設定", EspSetTitle = "怪獣 ESP 設定", FarmSetTitle = "自動ファーム設定",
+        Anim1 = "アニメーション: 発光 (v1)", Anim2 = "アニメーション: 渦 (v2)", Anim3 = "アニメーション: 太陽 (v3)", ThemeBlue = "テーマ: 青", ThemeRed = "テーマ: 赤", ThemeDarkRed = "テーマ: ダークレッド",
+        JoySize = "ジョイスティックサイズ", JoyX = "X位置", JoyY = "Y位置"
+    },
+    ZH = { 
+        Sys = "系统", PlayerTab = "玩家", Bot = "脚本", ESPTab = "透视", Cred = "鸣谢", FPS = "解锁帧率", ShowFPS = "帧率显示: ", ON = "开启", OFF = "关闭", NoFx = "移除特效", CustomJoyBtn = "白色摇杆: ", AutoFarmBtn = "自动打怪: ", DoubleSpeedBtn = "CFrame 速度: ", SpeedScaleBtn = "速度等级 (1-10): ", ESPBtn = "怪兽透视: ", ESPTracersBtn = "射线透视: ",
+        LangTitle = "语言", UISizeTitle = "UI 尺寸", AnimTitle = "动画", ColorTitle = "颜色", SetTitle = "设置", PerfTitle = "性能", PlayerSetTitle = "玩家设置", EspSetTitle = "怪兽透视设置", FarmSetTitle = "自动打怪设置",
+        Anim1 = "动画: 发光 (v1)", Anim2 = "动画: 旋涡 (v2)", Anim3 = "动画: 太阳 (v3)", ThemeBlue = "主题: 蓝", ThemeRed = "主题: 红", ThemeDarkRed = "主题: 深红",
+        JoySize = "摇杆大小", JoyX = "X位置", JoyY = "Y位置"
+    },
+    RU = { 
+        Sys = "Система", PlayerTab = "Игрок", Bot = "Бот Скрипт", ESPTab = "ESP", Cred = "Авторы", FPS = "Разблок. FPS", ShowFPS = "Счетчик FPS: ", ON = "ВКЛ", OFF = "ВЫКЛ", NoFx = "Убрать Эффекты", CustomJoyBtn = "Белый Джойстик: ", AutoFarmBtn = "Авто Фарм: ", DoubleSpeedBtn = "Скорость CFrame: ", SpeedScaleBtn = "Уровень Скорости (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Линии (Tracers): ",
+        LangTitle = "ЯЗЫКИ", UISizeTitle = "РАЗМЕР UI", AnimTitle = "АНИМАЦИИ", ColorTitle = "ЦВЕТА", SetTitle = "НАСТРОЙКИ", PerfTitle = "ПРОИЗВОДИТЕЛЬНОСТЬ", PlayerSetTitle = "НАСТРОЙКИ ИГРОКА", EspSetTitle = "НАСТРОЙКИ KAIJU ESP", FarmSetTitle = "НАСТРОЙКИ АВТО ФАРМА",
+        Anim1 = "Анимация: Свечение (v1)", Anim2 = "Анимация: Вихрь (v2)", Anim3 = "Анимация: Солнце (v3)", ThemeBlue = "Тема: Синий", ThemeRed = "Тема: Красный", ThemeDarkRed = "Тема: Темно-красный",
+        JoySize = "Размер Джойстика", JoyX = "Позиция X", JoyY = "Позиция Y"
+    },
+    TR = { 
+        Sys = "Sistem", PlayerTab = "Oyuncu", Bot = "Bot Script", ESPTab = "ESP", Cred = "Krediler", FPS = "FPS Kilidini Aç", ShowFPS = "FPS Sayacı: ", ON = "AÇIK", OFF = "KAPALI", NoFx = "Efektleri Kaldır", CustomJoyBtn = "Beyaz Joystick: ", AutoFarmBtn = "Oto Farm: ", DoubleSpeedBtn = "CFrame Hızı: ", SpeedScaleBtn = "Hız Seviyesi (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Çizgiler (Tracers): ",
+        LangTitle = "DİLLER", UISizeTitle = "ARAYÜZ BOYUTU", AnimTitle = "ANİMASYONLAR", ColorTitle = "RENKLER", SetTitle = "AYARLAR", PerfTitle = "PERFORMANS", PlayerSetTitle = "OYUNCU AYARLARI", EspSetTitle = "KAIJU ESP AYARLARI", FarmSetTitle = "OTO FARM AYARLARI",
+        Anim1 = "Animasyon: Parlama (v1)", Anim2 = "Animasyon: Girdap (v2)", Anim3 = "Animasyon: Güneş (v3)", ThemeBlue = "Tema: Mavi", ThemeRed = "Tema: Kırmızı", ThemeDarkRed = "Tema: Koyu Kırmızı",
+        JoySize = "Joystick Boyutu", JoyX = "X Konumu", JoyY = "Y Konumu"
+    },
+    HI = { 
+        Sys = "सिस्टम", PlayerTab = "खिलाड़ी", Bot = "बॉट स्क्रिप्ट", ESPTab = "ESP", Cred = "क्रेडिट", FPS = "FPS अनलॉक", ShowFPS = "FPS काउंटर: ", ON = "चालू", OFF = "बंद", NoFx = "प्रभाव हटाएं", CustomJoyBtn = "सफेद जॉयस्टिक: ", AutoFarmBtn = "ऑटो फार्म: ", DoubleSpeedBtn = "CFrame स्पीड: ", SpeedScaleBtn = "स्पीड लेवल (1-10): ", ESPBtn = "Kaiju ESP: ", ESPTracersBtn = "Tracers (लाइनें): ",
+        LangTitle = "भाषाएँ", UISizeTitle = "UI आकार", AnimTitle = "एनिमेशन", ColorTitle = "रंग", SetTitle = "सेटिंग्स", PerfTitle = "प्रदर्शन", PlayerSetTitle = "खिलाड़ी सेटिंग्स", EspSetTitle = "Kaiju ESP सेटिंग्स", FarmSetTitle = "ऑटो फार्म सेटिंग्स",
+        Anim1 = "एनिमेशन: ग्लो (v1)", Anim2 = "एनिमेशन: भंवर (v2)", Anim3 = "एनिमेशन: सूरज (v3)", ThemeBlue = "थीम: नीला", ThemeRed = "थीम: लाल", ThemeDarkRed = "थीम: गहरा लाल",
+        JoySize = "जॉयस्टिक आकार", JoyX = "X स्थिति", JoyY = "Y स्थिति"
+       }
+}
+
+local BlurEffect = Instance.new("BlurEffect", Lighting)
+BlurEffect.Name = "AcroBlur"; BlurEffect.Size = 0
+
+local BgFrame = Instance.new("Frame", ScreenGui)
+BgFrame.Size = UDim2.new(1, 0, 1, 0)
+BgFrame.BackgroundColor3 = Color3.new(0, 0, 0); BgFrame.BackgroundTransparency = 1;
+BgFrame.ZIndex = -1
+BgFrame.Visible = false
+BgFrame.Active = false
+
+local function ShowModeMsg(txt)
+    if ScreenGui:FindFirstChild("ModeNotify") then ScreenGui.ModeNotify:Destroy() end
+    local msg = Instance.new("TextLabel", ScreenGui)
+    msg.Name = "ModeNotify"
+    msg.Size = UDim2.new(0, 400, 0, 60);
+    msg.Position = UDim2.new(0.5, -200, 0.8, 0)
+    msg.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+    msg.TextColor3 = Color3.fromRGB(255, 255, 255);
+    msg.Text = txt; msg.Font = Enum.Font.Gotham; 
+    SafeTextScale(msg, 10)
+    msg.TextWrapped = true; Instance.new("UICorner", msg);
+    msg.BackgroundTransparency = 1 
+    msg.TextTransparency = 1;
+    msg.ZIndex = 50000
+    ApplyResponsiveScale(msg)
+    TweenService:Create(msg, TweenInfo.new(0.3), {BackgroundTransparency = 1, TextTransparency = 0}):Play()
+    task.delay(4.5, function() if msg then TweenService:Create(msg, TweenInfo.new(0.3), {TextTransparency = 1}):Play(); task.wait(0.3); msg:Destroy() end end)
+end
+
+local CustomBtn = Instance.new("ImageButton", ScreenGui)
+CustomBtn.AnchorPoint = Vector2.new(0.5, 0);
+CustomBtn.Size = UDim2.new(0, 70, 0, 40);
+CustomBtn.Position = UDim2.new(0.5, 0, 0, 10); CustomBtn.BackgroundTransparency = 1
+CustomBtn.Image = "rbxthumb://type=Asset&id=87319366743057&w=768&h=432"; CustomBtn.ScaleType = Enum.ScaleType.Fit;
+CustomBtn.Visible = false; CustomBtn.Draggable = false;
+CustomBtn.ZIndex = 10000; AnimateButton(CustomBtn, nil, false)
+ApplyResponsiveScale(CustomBtn)
+
+local FPSDisplay = Instance.new("TextLabel", ScreenGui);
+FPSDisplay.Size = UDim2.new(0, 80, 0, 26); 
+FPSDisplay.Position = UDim2.new(1, -10, 0, 10)
+FPSDisplay.AnchorPoint = Vector2.new(1, 0);
+FPSDisplay.BackgroundColor3 = Color3.fromRGB(15, 15, 15);
+FPSDisplay.TextColor3 = Color3.fromRGB(255, 255, 255);
+FPSDisplay.Font = Enum.Font.Gotham; 
+SafeTextScale(FPSDisplay, 9)
+FPSDisplay.Text = "FPS: 60";
+FPSDisplay.Visible = false; FPSDisplay.ZIndex = 10000;
+FPSDisplay.BackgroundTransparency = 1 
+Instance.new("UICorner", FPSDisplay).CornerRadius = UDim.new(0, 4)
+ApplyResponsiveScale(FPSDisplay)
+
+-- ==========================================
+-- [[ لوحة معلومات Hot Farm (يتحكم فيها زر 📊 جنب زر Hot Farm) ]]
+-- ==========================================
+task.spawn(function()
+    local d = Instance.new("TextLabel", ScreenGui)
+    d.Name = "HotFarmInfo"
+    d.Size = UDim2.new(0, 250, 0, 0)
+    d.AutomaticSize = Enum.AutomaticSize.Y
+    d.Position = UDim2.new(0.5, 0, 0, 10)
+    d.AnchorPoint = Vector2.new(0.5, 0)
+    d.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+    d.BackgroundTransparency = 0.35
+    d.TextColor3 = Color3.fromRGB(255, 255, 255)
+    d.Font = Enum.Font.Gotham
+    SafeTextScale(d, 6.5)
+    d.TextWrapped = true
+    d.TextXAlignment = Enum.TextXAlignment.Left
+    d.TextYAlignment = Enum.TextYAlignment.Top
+    d.Text = ""
+    d.Visible = false
+    d.ZIndex = 10000
+    Instance.new("UICorner", d).CornerRadius = UDim.new(0, 6)
+    local pad = Instance.new("UIPadding", d)
+    pad.PaddingLeft = UDim.new(0, 8); pad.PaddingRight = UDim.new(0, 8)
+    pad.PaddingTop = UDim.new(0, 6);  pad.PaddingBottom = UDim.new(0, 6)
+    ApplyResponsiveScale(d)
+    HB.display = d
+
+    local GREEN, YELLOW, RED, CYAN, GRAY = "#6dff8a", "#ffd24a", "#ff6a5a", "#7ad7ff", "#b0b0b0"
+    local function col(hex, text) return '<font color="' .. hex .. '">' .. text .. '</font>' end
+    local function esc(t) return (tostring(t):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+
+    local function build()
+        local now = tick()
+        local lines = {}
+        local function add(t) lines[#lines + 1] = t end
+
+        local char = lp.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local alive = hum ~= nil and hum.Health > 0 and not isDeathScreenVisible()
+        local farmOn = _G.AutoFarm or _G.HotFarm
+
+        -- 1) الوضع + حالة اللاعب
+        local modeName = _G.HotFarm and "HOT FARM" or (_G.AutoFarm and "AUTO FARM" or "FARM OFF")
+        local ac = CurrentGlowColor:Lerp(Color3.new(1, 1, 1), 0.45)
+        local ACCENT = string.format("#%02x%02x%02x", math.floor(ac.R * 255 + 0.5), math.floor(ac.G * 255 + 0.5), math.floor(ac.B * 255 + 0.5))
+        add(col(ACCENT, "<b>" .. modeName .. "</b>") .. "   " .. (alive and col(GREEN, "ALIVE") or col(RED, "DEAD")))
+        if not farmOn then
+            add(col(GRAY, "Turn on Hot Farm / Auto Farm"))
+        else
+            -- 2) متى يقتل نفسه (مضاد التعليق)
+            if alive and (HB.stuckMode == "COUNT" or HB.stuckMode == "MOVING" or HB.stuckMode == "ATTACK") then
+                local idle = now - HB.stuckLastMove
+                local left = math.max(0, math.ceil(HB.STUCK_SECONDS - idle))
+                local why = HB.stuckMode == "ATTACK" and "attacking" or (HB.stuckMode == "MOVING" and "moving" or "standing still")
+                add("Self-kill in: " .. col(left <= 3 and RED or (HB.stuckMode == "COUNT" and YELLOW or GREEN), left .. "s") .. col(GRAY, "  (" .. why .. ")"))
+            else
+                add("Self-kill in: " .. col(GRAY, "paused"))
+            end
+
+            -- 3) الريسبن
+            if HB.respStage == "WAIT" then
+                add("Respawn: " .. col(YELLOW, "waiting " .. math.max(0, math.ceil(HB.respUntil - now)) .. "s"))
+            elseif HB.respStage == "SPACE" then
+                add("Respawn: " .. col(YELLOW, "pressing SPACE (try " .. HB.respTry .. ")"))
+            elseif HB.respStage == "CLICK" then
+                add("Respawn: " .. col(YELLOW, "clicking RESPAWN button"))
+            elseif HB.respStage == "ATLAS" then
+                add("Respawn: " .. col(CYAN, "teleporting to Atlas"))
+            end
+
+            -- 4) الهدف: يبحث عن بوت؟ ولا يقاتل؟
+            local tgt = currentTarget
+            if tgt and not tgt.Parent then tgt = nil end
+            local dist = nil
+            if tgt and root then dist = getHorizontalDistance(root.Position, getTargetPosition(tgt)) end
+
+            if _G.HotFarm then
+                local nIgn, soonest = 0, math.huge
+                for m, untilT in pairs(HB.ignore) do
+                    if m.Parent and untilT > now then
+                        nIgn = nIgn + 1
+                        if untilT - now < soonest then soonest = untilT - now end
+                    end
+                end
+                add("Bots: " .. col(CYAN, tostring(HB.totalBots)) .. " alive  |  ignored: " .. col(nIgn > 0 and YELLOW or GRAY, tostring(nIgn)))
+
+                if tgt and dist then
+                    local inRange = dist < (_G.AttackDistance or 20)
+                    add("Target: " .. col(CYAN, esc(string.sub(tostring(tgt.Name), 1, 14))) .. "  " .. math.floor(dist) .. "m  " ..
+                        (inRange and col(GREEN, "ATTACKING") or col(YELLOW, "approaching")))
+                    local left = math.max(0, math.ceil(HB.SAME_BOT_LIMIT - (now - HB.curBotSince)))
+                    add("Ignore this bot in: " .. col(left <= 10 and RED or GRAY, left .. "s") .. col(GRAY, "  (for " .. HB.IGNORE_TIME .. "s)"))
+                else
+                    add("Target: " .. col(RED, "SEARCHING for a bot..."))
+                end
+                if nIgn > 0 then
+                    add("Next bot un-ignored in: " .. col(GRAY, math.ceil(soonest) .. "s"))
+                end
+            else
+                if tgt and dist then
+                    local inRange = dist < (_G.AttackDistance or 20)
+                    add("Target: " .. col(CYAN, esc(string.sub(tostring(tgt.Name), 1, 14))) .. "  " .. math.floor(dist) .. "m  " ..
+                        (inRange and col(GREEN, "ATTACKING") or col(YELLOW, "approaching")))
+                else
+                    add("Target: " .. col(RED, "SEARCHING..."))
+                end
+                local nCd = 0
+                for b, t in pairs(buildingCooldowns) do
+                    if b.Parent and now - t < BUILDING_COOLDOWN then nCd = nCd + 1 end
+                end
+                add("Buildings on cooldown: " .. col(GRAY, tostring(nCd)))
+            end
+        end
+
+        -- 5) آخر الأحداث
+        for i = 1, math.min(2, #HB.log) do
+            local e = HB.log[i]
+            add(col(GRAY, math.floor(now - e.at) .. "s ago  " .. esc(e.text)))
+        end
+
+        return table.concat(lines, "\n")
+    end
+
+    while true do
+        task.wait(0.2)
+        if HB.showInfo then
+            d.Visible = true
+            local ok, txt = pcall(build)
+            if ok then d.Text = txt end
+        else
+            d.Visible = false
+        end
+    end
+end)
+
+local MainFrame = Instance.new("Frame", ScreenGui);
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5);
+MainFrame.Name = "MainFrame"
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+MainFrame.Size = UDim2.new(0, 0, 0, 0); MainFrame.BackgroundColor3 = CurrentMainBgColor;
+MainFrame.BackgroundTransparency = 0.02;
+MainFrame.Visible = false; MainFrame.Active = true
+MainFrame.Draggable = false; MainFrame.ZIndex = 100;
+MainFrame.ClipsDescendants = true 
+Instance.new("UICorner", MainFrame)
+
+local MainUIScale = Instance.new("UIScale", MainFrame)
+MainUIScale.Scale = GetDynamicScale()
+Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function() MainUIScale.Scale = GetDynamicScale() end)
+
+local GlowContainer = Instance.new("Frame")
+GlowContainer.Name = "GlowContainer"
+GlowContainer.Parent = MainFrame
+GlowContainer.BackgroundTransparency = 1
+GlowContainer.Size = UDim2.new(1, 0, 1, 0) 
+GlowContainer.AnchorPoint = Vector2.new(0.5, 0.5)
+GlowContainer.Position = UDim2.new(0.5, 0, 0.5, 0) 
+GlowContainer.ZIndex = 3
+
+local TotalLayers = 150 
+local LayersData = {}
+local ZoomRatio = 2 
+
+for i = 1, TotalLayers do
+    local Layer = Instance.new("Frame")
+    Layer.Parent = GlowContainer
+    Layer.AnchorPoint = Vector2.new(0.5, 0.5)
+    Layer.BorderSizePixel = 0
+    Layer.ZIndex = 4 
+   
+    local baseSize = (40 + (i * 2.5)) * ZoomRatio 
+    Layer.Size = UDim2.new(0, baseSize, 0, baseSize)
+    local progress = (TotalLayers - i) / TotalLayers
+    Layer.BackgroundTransparency = 1 
+    Instance.new("UICorner", Layer).CornerRadius = UDim.new(1, 0)
+    
+    table.insert(LayersData, { Instance = Layer, BaseSize = baseSize, OffsetFactor = (i / TotalLayers), Progress = progress })
+end
+
+task.spawn(function()
+    local timeCounter = 0
+    while true do
+        timeCounter = timeCounter + 0.007 
+        CurrentGlowColor = CurrentGlowColor:Lerp(TargetGlowColor, 0.03)
+   
+        for _, data in pairs(LayersData) do
+            if data.Instance and data.Instance.Parent then
+                local offsetX, offsetY, sizePulse
+                if CurrentAnimStyle == "1v" then
+                    local waveAngle = timeCounter * 0.6 + (data.OffsetFactor * math.pi * 1.5)
+                    offsetX = math.sin(waveAngle) * 120 
+                    offsetY = math.cos(waveAngle * 0.5) * 40 
+                    sizePulse = 1 + (math.sin(waveAngle * 0.8) * 0.12)
+                elseif CurrentAnimStyle == "2v" then 
+                    local waveAngle = timeCounter * 1.2 + (data.OffsetFactor * math.pi * 2.5)
+                    offsetX = math.sin(waveAngle) * 80
+                    offsetY = math.cos(waveAngle * 0.8) * 80
+                    sizePulse = 1 + (math.sin(timeCounter * 1.5 + data.OffsetFactor) * 0.25)
+                elseif CurrentAnimStyle == "3v" then
+                    local speed = 0.15 + (data.OffsetFactor * 0.35)
+                      local seed = data.OffsetFactor * 100
+                    local layerAngle = timeCounter * (speed * 1) + seed
+                    offsetX = (math.sin(layerAngle) * 40) - 50 
+                    offsetY = math.cos(layerAngle * 0.8) * 20
+                    sizePulse = 1 + (math.sin(layerAngle * 1.2) * 0.25)
+                end
+                
+                local distanceFactor = 0.8 * ZoomRatio * 1.5
+                data.Instance.Position = UDim2.new(0.5, offsetX * distanceFactor, 0.5, offsetY * distanceFactor)
+                
+                local currentSize = data.BaseSize * sizePulse
+                data.Instance.Size = UDim2.new(0, currentSize, 0, currentSize)
+                
+                local baseTrans = 0.983 + (data.Progress * 0.008) 
+                local finalTrans = 1 - ((1 - baseTrans) * GlowAlpha)
+                data.Instance.BackgroundTransparency = finalTrans
+                data.Instance.BackgroundColor3 = CurrentGlowColor
+            end
+        end
+        task.wait()
+    end
+end)
+
+-- ==========================================
+-- [[ لوحة Hot Farm بنفس ستايل الواجهة الرئيسية: لون الثيم + توهّج متحرك (نفس الأنيميشن المختار) + حافة زجاج ]]
+-- ==========================================
+task.spawn(function()
+    local d = HB.display
+    if not d then return end
+
+    -- [[ الحل: اللوحة كلها حجمها ثابت، والنص يصغّر نفسه داخلها بدل ما اللوحة تكبر ]]
+    local PLATE_W, PLATE_H = 230, 110   -- حجم ثابت بالبكسل (ما يتأثر بحجم الشاشة) - غيّر الأرقام لو بدك أكبر/أصغر
+
+    local plate = Instance.new("CanvasGroup")
+    plate.Name = "HotFarmInfoPlate"
+    plate.AnchorPoint = Vector2.new(0.5, 0)
+    plate.Position = UDim2.new(0.5, -90, 0, 10)   -- أعلى الشاشة بالمنتصف، مزاحة شوي لليسار (غيّر -90: أكبر بالسالب = أكثر يسار)
+    plate.Size = UDim2.fromOffset(PLATE_W, PLATE_H)   -- ثابت، ما يتغير أبداً
+    plate.BackgroundColor3 = CurrentMainBgColor
+    plate.BackgroundTransparency = 0.15
+    plate.BorderSizePixel = 0
+    plate.ZIndex = 50   -- أقل من MainFrame (100) عشان الواجهة الرئيسية تغطي اللوحة مو العكس
+    plate.Active = false
+    plate.Visible = false
+    Instance.new("UICorner", plate).CornerRadius = UDim.new(0, 10)
+    -- (بدون UIScale: اللوحة والنص بحجم ثابت على كل الشاشات)
+
+    -- النص: يملأ اللوحة ويصغر تلقائياً (TextScaled) ما يطلع بره
+    local oldScale = d:FindFirstChildOfClass("UIScale")
+    if oldScale then oldScale:Destroy() end
+    d.AutomaticSize = Enum.AutomaticSize.None
+    d.AnchorPoint = Vector2.new(0, 0)
+    d.Position = UDim2.fromScale(0, 0)
+    d.Size = UDim2.fromScale(1, 1)
+    d.BackgroundTransparency = 1
+    d.RichText = true
+    d.TextWrapped = true
+    d.TextScaled = true
+    d.ZIndex = 10
+    local tsc = d:FindFirstChildOfClass("UITextSizeConstraint") or Instance.new("UITextSizeConstraint", d)
+    tsc.MaxTextSize = 12   -- حجم الخط الثابت (ينقص فقط لو الكلام زاد عن اللوحة)
+    tsc.MinTextSize = 4    -- أصغر حجم لما الكلام كثير
+    d.Parent = plate
+
+    -- حافة زجاج (نفس GlassRim)
+    local rim = Instance.new("UIStroke", plate)
+    rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    rim.Thickness = 1.2
+    rim.Color = Color3.new(1, 1, 1)
+    local rg = Instance.new("UIGradient", rim)
+    rg.Rotation = 45
+    rg.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0,   0.52),
+        NumberSequenceKeypoint.new(0.2, 0.59),
+        NumberSequenceKeypoint.new(0.5, 0.86),
+        NumberSequenceKeypoint.new(0.8, 0.81),
+        NumberSequenceKeypoint.new(1,   0.70),
+    })
+
+    -- طبقة حليبية خفيفة (نفس GlassBody)
+    local veil = Instance.new("Frame", plate)
+    veil.Size = UDim2.fromScale(1, 1)
+    veil.BackgroundColor3 = Color3.new(1, 1, 1)
+    veil.BorderSizePixel = 0
+    veil.ZIndex = 1
+    local vg = Instance.new("UIGradient", veil)
+    vg.Rotation = 90
+    vg.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0,   0.86),
+        NumberSequenceKeypoint.new(0.5, 0.94),
+        NumberSequenceKeypoint.new(1,   0.95),
+    })
+
+    -- توهّج: نسخة مصغّرة تتبع حركة طبقات الواجهة الرئيسية (CanvasGroup يقص أي شي يطلع بره اللوحة)
+    local N = 18
+    local step = TotalLayers / N
+    local mirror = {}
+    for i = 1, N do
+        local src = LayersData[math.floor(i * step)]
+        if src then
+            local f = Instance.new("Frame")
+            f.AnchorPoint = Vector2.new(0.5, 0.5)
+            f.BorderSizePixel = 0
+            f.ZIndex = 2
+            Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+            f.Parent = plate
+            mirror[#mirror + 1] = {f = f, src = src}
+        end
+    end
+    plate.Parent = ScreenGui
+
+    local K = 0.4
+    local conn
+    conn = RunService.RenderStepped:Connect(function()
+        if not d.Parent then conn:Disconnect() plate:Destroy() return end
+        local show = d.Visible
+        plate.Visible = show
+        if not show then return end
+        plate.BackgroundColor3 = plate.BackgroundColor3:Lerp(CurrentMainBgColor, 0.08)
+        for _, m in ipairs(mirror) do
+            local si = m.src.Instance
+            local p, z = si.Position, si.Size
+            -- بدون ضرب بالسكيل: اللوحة نفسها عندها UIScale فالتوهج يتكبّر معها تلقائياً
+            m.f.Position = UDim2.new(0.5, p.X.Offset * K, 0.5, p.Y.Offset * K)
+            m.f.Size = UDim2.fromOffset(z.X.Offset * K, z.X.Offset * K)
+            m.f.BackgroundColor3 = CurrentGlowColor
+            m.f.BackgroundTransparency = 0.88 + m.src.Progress * 0.05
+        end
+    end)
+end)
+
+local HubTitle = Instance.new("TextLabel", MainFrame)
+HubTitle.Size = UDim2.new(1, 0, 0, 40);
+HubTitle.Position = UDim2.new(0, 0, 0, -40);
+HubTitle.BackgroundTransparency = 1;
+HubTitle.Text = "ACROCAN0 HUB"
+HubTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+HubTitle.Font = Enum.Font.Gotham;
+SafeTextScale(HubTitle, 13)
+HubTitle.ZIndex = 101
+
+local isHubOpen = false
+local function ToggleMainHub()
+    isHubOpen = not isHubOpen
+    if isHubOpen then
+        OpenSound:Play()
+        BgFrame.Visible = true;
+        BgFrame.Active = true
+        MainFrame.Visible = true
+        GlowAlpha = 1 
+        TweenService:Create(MainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.new(0, 580, 0, 300)}):Play()
+        TweenService:Create(BlurEffect, TweenInfo.new(0.5), {Size = 18}):Play()
+        TweenService:Create(BgFrame, TweenInfo.new(0.5), {BackgroundTransparency = 0.35}):Play()
+    else
+        BgFrame.Active = false
+        local closeTween = TweenService:Create(MainFrame, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.new(0, 0, 0, 0)})
+        closeTween:Play()
+        TweenService:Create(BlurEffect, TweenInfo.new(0.4), {Size = 0}):Play();
+        TweenService:Create(BgFrame, TweenInfo.new(0.4), {BackgroundTransparency = 1}):Play()
+        closeTween.Completed:Wait()
+        if not isHubOpen then 
+            MainFrame.Visible = false;
+            BgFrame.Visible = false
+        end
+    end
+end
+
+AnimateButton(CustomBtn, ToggleMainHub, false)
+
+local function MakeTab(key, x, parentHold, width) 
+    local b = Instance.new("TextButton", parentHold)
+    b.Size = UDim2.new(width,0,1,0);
+    b.Position = UDim2.new(x,0,0,0); 
+    b.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    b.BackgroundTransparency = 0.90 
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Font = Enum.Font.Gotham;
+    SafeTextScale(b, 9)
+    b.ZIndex = 102; UI_Elements[key] = b;
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+    
+    b:SetAttribute("IsActive", false)
+    Instance.new("UIScale", b)
+    AnimateButton(b, nil, false);
+    table.insert(AllUIBoxes, b)
+    return b 
+end
+
+local TabHold = Instance.new("Frame", MainFrame)
+TabHold.Size = UDim2.new(1, 0, 0, 45); TabHold.BackgroundTransparency = 1;
+TabHold.ZIndex = 101
+
+local tabWidth = 0.2
+MakeTab("Sys", 0, TabHold, tabWidth)
+MakeTab("PlayerTab", 0.2, TabHold, tabWidth)
+MakeTab("Bot", 0.4, TabHold, tabWidth)
+MakeTab("ESPTab", 0.6, TabHold, tabWidth)
+MakeTab("Cred", 0.8, TabHold, tabWidth)
+
+local function MakePage() 
+    local cg = Instance.new("CanvasGroup", MainFrame)
+    cg.Size = UDim2.new(1, -20, 1, -55)
+    cg.Position = UDim2.new(0, 10, 0, 45) 
+    cg.BackgroundTransparency = 1 
+    cg.GroupTransparency = 1 
+    cg.Visible = false
+    cg.ZIndex = 101
+
+    local p = Instance.new("ScrollingFrame", cg)
+    p.Size = UDim2.new(1, 0, 1, 0)
+    p.BackgroundTransparency = 1 
+    p.BorderSizePixel = 0 
+    p.ScrollBarThickness = 3
+    p.ScrollBarImageTransparency = 0.90 
+    p.AutomaticCanvasSize = Enum.AutomaticSize.Y 
+    p.CanvasSize = UDim2.new(0, 0, 0, 0)
+    p.ZIndex = 101
+    
+    local scrollPadding = Instance.new("UIPadding", p)
+    scrollPadding.PaddingBottom = UDim.new(0, 60)
+    
+    local grid = Instance.new("UIGridLayout", p);
+    grid.CellSize = UDim2.new(0, 255, 0, 50) 
+    grid.CellPadding = UDim2.new(0, 10, 0, 10)
+    
+    return p, cg
+end
+
+local SysP, SysCG = MakePage()
+local PlayerP, PlayerCG = MakePage()
+local BotP, BotCG = MakePage()
+local ESP_P, ESP_CG = MakePage()
+local CredP, CredCG = MakePage()
+
+local function NewBtn(k, p, c) 
+    local b = Instance.new("TextButton", p)
+    b.BackgroundColor3 = Color3.fromRGB(0, 0, 0);
+    b.BackgroundTransparency = 0.90 
+    b.TextColor3 = Color3.fromRGB(255, 255, 255); b.Font = Enum.Font.Gotham; SafeTextScale(b, 9); b.ZIndex = 102;
+    b.Text = k 
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+    UI_Elements[k] = b
+    AnimateButton(b, c, false);
+    table.insert(AllUIBoxes, b)
+    return b
+end
+
+local function Refresh()
+    local T = Translations[CurrentLang] or Translations.EN
+    for k, e in pairs(UI_Elements) do
+        if k == "ShowFPS" then e.Text = T.ShowFPS..(_G_settings.ShowFPSCounter and T.ON or T.OFF)
+        elseif k == "CustomJoyBtn" then e.Text = T.CustomJoyBtn..(_G_settings.CustomJoystick and T.ON or T.OFF)
+        elseif k == "AutoFarmBtn" then e.Text = T.AutoFarmBtn..(_G.AutoFarm and T.ON or T.OFF)
+        elseif k == "HotFarmBtn" then e.Text = "🔥 Hot Farm: "..(_G.HotFarm and T.ON or T.OFF)
+        elseif k == "DoubleSpeedBtn" then e.Text = T.DoubleSpeedBtn..(_G.DoubleSpeed and T.ON or T.OFF)
+        elseif k == "SpeedScaleBtn" then e.Text = T.SpeedScaleBtn.._G.SpeedScale .. "/10"
+        elseif k == "ESPBtn" then e.Text = T.ESPBtn..(_G.ESP_Enabled and T.ON or T.OFF)
+        elseif k == "ESPTracersBtn" then e.Text = T.ESPTracersBtn..(_G.ESP_Tracers and T.ON or T.OFF)
+        elseif e:IsA("TextLabel") or e:IsA("TextButton") then e.Text = T[k] or e.Text 
+        end
+    end
+
+    for _, box in pairs(AllUIBoxes) do
+        if box:IsA("Frame") then
+            local btn = box:FindFirstChildOfClass("TextButton")
+            if btn and btn:GetAttribute("TitleKey") then
+                local tKey = btn:GetAttribute("TitleKey")
+                local isOpen = btn:GetAttribute("IsOpen")
+                btn.Text = (isOpen and "⬇  " or "➡  ") .. (T[tKey] or tKey)
+            end
+
+            local lbl = box:FindFirstChildOfClass("TextLabel")
+            if lbl then
+                if lbl:GetAttribute("SliderKey") then
+                    local sKey = lbl:GetAttribute("SliderKey")
+                    local val = lbl:GetAttribute("CurrentValue")
+                    lbl.Text = (T[sKey] or sKey) .. ": " .. math.floor(val)
+                elseif lbl:GetAttribute("InputKey") then
+                    local iKey = lbl:GetAttribute("InputKey")
+                    lbl.Text = (T[iKey] or iKey)
+                end
+            end
+        end
+    end
+
+    FPSDisplay.Visible = _G_settings.ShowFPSCounter
+end
+
+local function MakeAccordion(parent, titleKey)
+    local container = Instance.new("Frame", parent)
+    container.Size = UDim2.new(1, -10, 0, 45);
+    container.BackgroundColor3 = Color3.fromRGB(0, 0, 0);
+    container.BackgroundTransparency = 1 
+    container.ClipsDescendants = true;
+    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 4)
+    table.insert(AllUIBoxes, container)
+    
+    local headerBtn = Instance.new("TextButton", container)
+    headerBtn:SetAttribute("TitleKey", titleKey)
+    headerBtn:SetAttribute("IsOpen", false)
+    headerBtn.Size = UDim2.new(1, 0, 0, 45);
+    headerBtn.BackgroundTransparency = 0.90; headerBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    
+    local T = Translations[CurrentLang] or Translations.EN
+    headerBtn.Text = "➡  " .. (T[titleKey] or titleKey)
+    headerBtn.TextColor3 = Color3.fromRGB(255, 255, 255);
+    headerBtn.Font = Enum.Font.Gotham; SafeTextScale(headerBtn, 9)
+    headerBtn.TextXAlignment = Enum.TextXAlignment.Left;
+    headerBtn.ZIndex = 105
+    local padding = Instance.new("UIPadding", headerBtn)
+    padding.PaddingLeft = UDim.new(0, 15)
+    
+    local headerScale = Instance.new("UIScale", headerBtn)
+    headerBtn:SetAttribute("IsActive", false)
+    
+    local contentHold = Instance.new("Frame", container)
+    contentHold.Size = UDim2.new(1, 0, 1, -45)
+    contentHold.Position = UDim2.new(0, 0, 0, 45)
+    contentHold.BackgroundTransparency = 1
+    local grid = Instance.new("UIGridLayout", contentHold)
+    grid.CellSize = UDim2.new(0, 245, 0, 50)
+    grid.CellPadding = UDim2.new(0, 10, 0, 10)
+    grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    
+    local isOpen = false
+    
+    AnimateButton(headerBtn, function()
+        isOpen = not isOpen
+        headerBtn:SetAttribute("IsActive", isOpen)
+        headerBtn:SetAttribute("IsOpen", isOpen)
+        
+        local CurrentT = Translations[CurrentLang] or Translations.EN
+        
+        if isOpen then 
+             headerBtn.Text = "⬇  " .. (CurrentT[titleKey] or titleKey);
+            local contentHeight = grid.AbsoluteContentSize.Y + 45;
+            TweenService:Create(container, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, -10, 0, 45 + contentHeight)}):Play()
+            TweenService:Create(headerScale, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = 1.05}):Play()
+            TweenService:Create(headerBtn, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {BackgroundTransparency = 1}):Play()
+        else 
+            headerBtn.Text = "➡  " .. (CurrentT[titleKey] or titleKey);
+            TweenService:Create(container, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, -10, 0, 45)}):Play() 
+            TweenService:Create(headerScale, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = 1.0}):Play()
+            TweenService:Create(headerBtn, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {BackgroundTransparency = 0.90}):Play()
+        end
+    end, false)
+    
+    grid:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() 
+        if isOpen then 
+              local contentHeight = grid.AbsoluteContentSize.Y + 45; 
+               container.Size = UDim2.new(1, -10, 0, 45 + contentHeight) 
+        end 
+    end)
+    return contentHold
+end
+
+-- ==========================================
+-- [[ Unified Internal UI Slider Creator ]]
+-- ==========================================
+local function CreateSlider(parent, nameKey, min, max, startVal, callback)
+    local container = Instance.new("Frame", parent)
+    container.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    container.BackgroundTransparency = 0.90
+    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 4)
+    table.insert(AllUIBoxes, container)
+
+    local label = Instance.new("TextLabel", container)
+    label:SetAttribute("SliderKey", nameKey)
+    label:SetAttribute("CurrentValue", startVal)
+    
+    local T = Translations[CurrentLang] or Translations.EN
+    label.Size = UDim2.new(1, -10, 0, 25)
+    label.Position = UDim2.new(0, 5, 0, 5)
+    label.BackgroundTransparency = 1
+    label.Text = (T[nameKey] or nameKey) .. ": " .. math.floor(startVal)
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Font = Enum.Font.Gotham
+    SafeTextScale(label, 8)
+    label.TextXAlignment = Enum.TextXAlignment.Left
+
+    local sliderBg = Instance.new("Frame", container)
+    sliderBg.Size = UDim2.new(1, -20, 0, 8)
+    sliderBg.Position = UDim2.new(0, 10, 0, 32)
+    sliderBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    sliderBg.BackgroundTransparency = 0.80
+    sliderBg.BorderSizePixel = 0
+    Instance.new("UICorner", sliderBg).CornerRadius = UDim.new(1, 0)
+
+    local fill = Instance.new("Frame", sliderBg)
+    local perc = (startVal - min) / (max - min)
+    fill.Size = UDim2.new(perc, 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    fill.BackgroundTransparency = 0.80
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+    local isDragging = false
+    
+    local function updateSlider(input)
+        local relativeX = input.Position.X - sliderBg.AbsolutePosition.X
+        local clampedX = math.clamp(relativeX, 0, sliderBg.AbsoluteSize.X)
+        local p = clampedX / sliderBg.AbsoluteSize.X
+        fill.Size = UDim2.new(p, 0, 1, 0)
+        local val = min + (max - min) * p
+        label:SetAttribute("CurrentValue", val)
+        local CurrentT = Translations[CurrentLang] or Translations.EN
+         label.Text = (CurrentT[nameKey] or nameKey) .. ": " .. math.floor(val)
+        callback(val)
+    end
+
+    sliderBg.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then 
+            isDragging = true;
+            updateSlider(input)
+        end
+    end)
+    
+    fill.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then 
+            isDragging = true; updateSlider(input)
+        end
+    end)
+
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then 
+            isDragging = false 
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if isDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateSlider(input)
+        end
+    end)
+end
+
+-- ==========================================
+-- [[ Input Box Creator (For Mobile Compatibility) ]]
+-- ==========================================
+local function CreateInputBox(parent, titleKey, defaultVal, callback)
+    local container = Instance.new("Frame", parent)
+    container.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    container.BackgroundTransparency = 0.90
+    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 4)
+    table.insert(AllUIBoxes, container)
+
+    local label = Instance.new("TextLabel", container)
+    label:SetAttribute("InputKey", titleKey)
+    
+    local T = Translations[CurrentLang] or Translations.EN
+    label.Size = UDim2.new(0.6, 0, 1, 0)
+    label.Position = UDim2.new(0, 15, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = (T[titleKey] or titleKey)
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Font = Enum.Font.Gotham
+    SafeTextScale(label, 9)
+    label.TextXAlignment = Enum.TextXAlignment.Left
+
+    local box = Instance.new("TextBox", container)
+    box.Size = UDim2.new(0.3, 0, 0.6, 0)
+    box.Position = UDim2.new(0.65, 0, 0.2, 0)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    box.BackgroundTransparency = 0.90
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.Font = Enum.Font.Gotham
+    SafeTextScale(box, 9)
+    box.Text = tostring(defaultVal)
+    box.ClearTextOnFocus = false
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+
+    box.FocusLost:Connect(function()
+        callback(box.Text, box)
+    end)
+
+    return container
+end
+
+-- ==========================================
+-- [[ UI Theme & Control Elements ]]
+-- ==========================================
+local sysGrid = SysP:FindFirstChildOfClass("UIGridLayout")
+if sysGrid then sysGrid:Destroy() end
+local SysList = Instance.new("UIListLayout", SysP)
+SysList.Padding = UDim.new(0, 10)
+SysList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+SysList.SortOrder = Enum.SortOrder.LayoutOrder
+
+local LangContent = MakeAccordion(SysP, "LangTitle")
+local LangButtons = {}
+local LangList = {"English", "Arabic", "Spanish", "French", "German", "Japanese", "Chinese", "Russian", "Turkish", "Hindi"}
+local LangCodes = {English="EN", Arabic="AR", Spanish="ES", French="FR", German="DE", Japanese="JA", Chinese="ZH", Russian="RU", Turkish="TR", Hindi="HI"}
+
+local function UpdateLangVisuals()
+    local ti = TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+    for name, btn in pairs(LangButtons) do
+        local scaleObj = btn:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", btn)
+        if CurrentLang == LangCodes[name] then
+            btn:SetAttribute("IsActive", true)
+            TweenService:Create(btn, ti, {BackgroundTransparency = 1}):Play()
+             if scaleObj then TweenService:Create(scaleObj, ti, {Scale = 1.10}):Play() end
+        else
+            btn:SetAttribute("IsActive", false)
+            TweenService:Create(btn, ti, {BackgroundTransparency = 0.90}):Play()
+            if scaleObj then TweenService:Create(scaleObj, ti, {Scale = 1.0}):Play() end
+        end
+    end
+end
+
+for _, langName in ipairs(LangList) do
+    local btn = NewBtn(langName, LangContent, function()
+        CurrentLang = LangCodes[langName]
+        UpdateLangVisuals()
+        Refresh()
+        SaveConfig()
+    end)
+    LangButtons[langName] = btn
+end
+UpdateLangVisuals() 
+
+local SizeContent = MakeAccordion(SysP, "UISizeTitle")
+local SizeControlFrame = Instance.new("Frame", SizeContent)
+SizeControlFrame.BackgroundTransparency = 1
+
+local MinusBtn = Instance.new("TextButton", SizeControlFrame)
+MinusBtn.Size = UDim2.new(0, 45, 1, 0)
+MinusBtn.Position = UDim2.new(0, 0, 0, 0)
+MinusBtn.Text = "-"
+MinusBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+MinusBtn.BackgroundTransparency = 0.90
+MinusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinusBtn.Font = Enum.Font.Gotham
+SafeTextScale(MinusBtn, 15)
+Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
+
+local PlusBtn = Instance.new("TextButton", SizeControlFrame)
+PlusBtn.Size = UDim2.new(0, 45, 1, 0)
+PlusBtn.Position = UDim2.new(1, -45, 0, 0)
+PlusBtn.Text = "+"
+PlusBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+PlusBtn.BackgroundTransparency = 0.90
+PlusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlusBtn.Font = Enum.Font.Gotham
+SafeTextScale(PlusBtn, 15)
+Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
+
+local SizeLabel = Instance.new("TextLabel", SizeControlFrame)
+SizeLabel.Size = UDim2.new(1, -90, 1, 0)
+SizeLabel.Position = UDim2.new(0, 45, 0, 0)
+SizeLabel.BackgroundTransparency = 1
+SizeLabel.Text = tostring(SizeIndex)
+SizeLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+SizeLabel.Font = Enum.Font.Gotham
+SafeTextScale(SizeLabel, 11)
+
+local function UpdateSizeUI()
+    SizeLabel.Text = tostring(SizeIndex)
+    if SizeIndex <= 0 then
+        MinusBtn.BackgroundTransparency = 1
+        MinusBtn.TextTransparency = 0.7
+    else
+        MinusBtn.BackgroundTransparency = 0.90
+        MinusBtn.TextTransparency = 0
+    end
+  
+    if SizeIndex >= 20 then 
+        PlusBtn.BackgroundTransparency = 1
+        PlusBtn.TextTransparency = 0.7
+    else
+         PlusBtn.BackgroundTransparency = 0.90
+        PlusBtn.TextTransparency = 0
+    end
+end
+UpdateSizeUI()
+
+MinusBtn.MouseButton1Click:Connect(function()
+    if SizeIndex > 0 then
+        ClickSound:Play()
+        SizeIndex = SizeIndex - 1
+        UpdateSizeUI()
+        TweenService:Create(MainUIScale, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = GetDynamicScale()}):Play()
+        SaveConfig() 
+    end
+end)
+
+PlusBtn.MouseButton1Click:Connect(function()
+    if SizeIndex < 20 then 
+        ClickSound:Play()
+        SizeIndex = SizeIndex + 1
+        UpdateSizeUI()
+        TweenService:Create(MainUIScale, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = GetDynamicScale()}):Play()
+         SaveConfig() 
+    end
+end)
+
+local AnimContent = MakeAccordion(SysP, "AnimTitle")
+NewBtn("Anim1", AnimContent, function() CurrentAnimStyle = "1v"; SaveConfig() end)
+NewBtn("Anim2", AnimContent, function() CurrentAnimStyle = "2v"; SaveConfig() end)
+NewBtn("Anim3", AnimContent, function() CurrentAnimStyle = "3v"; SaveConfig() end)
+
+local ColorContent = MakeAccordion(SysP, "ColorTitle")
+
+-- دالة إنشاء زر لون مربع
+local function CreateColorSquareBtn(parent, bgColor, colorName)
+    local btn = Instance.new("TextButton", parent)
+    btn.Size = UDim2.new(0, 35, 0, 35)
+    btn.BackgroundColor3 = bgColor
+    btn.Text = ""
+    btn.ZIndex = 102
+    btn.BackgroundTransparency = 1
+    btn.AutoButtonColor = false
+    btn:SetAttribute("ColorName", colorName)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    local stroke = Instance.new("UIStroke", btn)
+    stroke.Color = Color3.fromRGB(255, 255, 255)
+    stroke.Thickness = 1.5
+    stroke.Transparency = 1
+    Instance.new("UIScale", btn)
+    return btn
+end
+
+-- حاوية لأزرار الألوان (صف أول)
+local ColorRow1 = Instance.new("Frame", ColorContent)
+ColorRow1.Size = UDim2.new(1, 0, 0, 45)
+ColorRow1.BackgroundTransparency = 1
+ColorRow1.ZIndex = 102
+local Row1Layout = Instance.new("UIListLayout", ColorRow1)
+Row1Layout.FillDirection = Enum.FillDirection.Horizontal
+Row1Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+Row1Layout.Padding = UDim.new(0, 8)
+Row1Layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+-- حاوية صف ثاني
+local ColorRow2 = Instance.new("Frame", ColorContent)
+ColorRow2.Size = UDim2.new(1, 0, 0, 45)
+ColorRow2.BackgroundTransparency = 1
+ColorRow2.ZIndex = 102
+local Row2Layout = Instance.new("UIListLayout", ColorRow2)
+Row2Layout.FillDirection = Enum.FillDirection.Horizontal
+Row2Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+Row2Layout.Padding = UDim.new(0, 8)
+Row2Layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local BlueBtn      = CreateColorSquareBtn(ColorRow1, Color3.fromRGB(0, 100, 255),   "Blue")
+local LightBlueBtn = CreateColorSquareBtn(ColorRow1, Color3.fromRGB(0, 200, 255),   "LightBlue")
+local NormalRedBtn = CreateColorSquareBtn(ColorRow1, Color3.fromRGB(255, 0, 0),     "NormalRed")
+local DarkRedBtn   = CreateColorSquareBtn(ColorRow1, Color3.fromRGB(130, 0, 0),     "DarkRed")
+
+local PinkBtn      = CreateColorSquareBtn(ColorRow2, Color3.fromRGB(255, 105, 180), "Pink")
+local DarkPinkBtn  = CreateColorSquareBtn(ColorRow2, Color3.fromRGB(180, 0, 100),   "DarkPink")
+local LightPinkBtn = CreateColorSquareBtn(ColorRow2, Color3.fromRGB(255, 182, 213), "LightPink")
+
+_G.ColorBtnsList = {BlueBtn, LightBlueBtn, NormalRedBtn, DarkRedBtn, PinkBtn, DarkPinkBtn, LightPinkBtn}
+
+-- دالة أنيميشن أزرار الألوان
+local function AddColorBtnAnim(btn, glowColor)
+    local scale = btn:FindFirstChildOfClass("UIScale")
+
+    btn.MouseEnter:Connect(function()
+        local targetScale = (btn:GetAttribute("TargetScale") or 0.85) + 0.08
+        TweenService:Create(scale, TweenInfo.new(0.12, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = targetScale}):Play()
+        if btn.Name ~= "ActiveColorBtn" then
+            local stroke = btn:FindFirstChildOfClass("UIStroke")
+            if stroke then TweenService:Create(stroke, TweenInfo.new(0.12), {Transparency = 0.5}):Play() end
+        end
+    end)
+
+    btn.MouseLeave:Connect(function()
+        local leaveScale = btn:GetAttribute("TargetScale") or 0.85
+        TweenService:Create(scale, TweenInfo.new(0.12, Enum.EasingStyle.Sine), {Scale = leaveScale}):Play()
+        if btn.Name ~= "ActiveColorBtn" then
+            local stroke = btn:FindFirstChildOfClass("UIStroke")
+            if stroke then TweenService:Create(stroke, TweenInfo.new(0.12), {Transparency = 1}):Play() end
+        end
+    end)
+
+    btn.MouseButton1Down:Connect(function()
+        local pressScale = (btn:GetAttribute("TargetScale") or 0.85) - 0.05
+        TweenService:Create(scale, TweenInfo.new(0.08, Enum.EasingStyle.Sine), {Scale = pressScale}):Play()
+    end)
+
+    btn.MouseButton1Click:Connect(function()
+        ClickSound:Play()
+        ApplyColorTheme(glowColor, btn)
+        SaveConfig()
+    end)
+end
+
+AddColorBtnAnim(BlueBtn,      Color3.fromRGB(0, 100, 255))
+AddColorBtnAnim(LightBlueBtn, Color3.fromRGB(0, 200, 255))
+AddColorBtnAnim(NormalRedBtn, Color3.fromRGB(255, 0, 0))
+AddColorBtnAnim(DarkRedBtn,   Color3.fromRGB(130, 0, 0))
+AddColorBtnAnim(PinkBtn,      Color3.fromRGB(255, 105, 180))
+AddColorBtnAnim(DarkPinkBtn,  Color3.fromRGB(180, 0, 100))
+AddColorBtnAnim(LightPinkBtn, Color3.fromRGB(255, 182, 213))
+
+local SettingsContent = MakeAccordion(SysP, "SetTitle")
+NewBtn("CustomJoyBtn", SettingsContent, function() _G_settings.CustomJoystick = not _G_settings.CustomJoystick; UpdateGrayMovementState(); Refresh(); SaveConfig() end) 
+CreateSlider(SettingsContent, "JoySize", 50, 300, _G_settings.JoySize, function(val) _G_settings.JoySize = val;
+ApplyJoystickSettings(); SaveConfig() end)
+CreateSlider(SettingsContent, "JoyX", 0, 500, _G_settings.JoyPosX, function(val) _G_settings.JoyPosX = val; ApplyJoystickSettings(); SaveConfig() end)
+CreateSlider(SettingsContent, "JoyY", -300, 300, _G_settings.JoyPosY, function(val) _G_settings.JoyPosY = val; ApplyJoystickSettings(); SaveConfig() end)
+
+local EffectConnection = nil
+local function ApplyNoEffects(enabled)
+    _G_settings.NoEffects = enabled
+    if enabled then
+        Lighting.GlobalShadows = false
+        for _, v in pairs(Lighting:GetChildren()) do if v:IsA("PostEffect") then v.Enabled = false end end
+        local function cleanEffects(v)
+            if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then v:Destroy()
+            elseif v:IsA("BasePart") then if v.Parent and not v.Parent:FindFirstChild("Humanoid") then v.Material = Enum.Material.SmoothPlastic end
+            elseif (v:IsA("Texture") or v:IsA("Decal")) and v.Name ~= "face" then v:Destroy() end
+        end
+        for _, v in pairs(workspace:GetDescendants()) do cleanEffects(v) end
+        EffectConnection = workspace.DescendantAdded:Connect(function(v) if _G_settings.NoEffects then task.wait();
+cleanEffects(v) end end)
+    else 
+        if EffectConnection then EffectConnection:Disconnect() end 
+    end
+end
+
+local PerformanceContent = MakeAccordion(SysP, "PerfTitle")
+NewBtn("FPS", PerformanceContent, function() 
+    _G_settings.FPSUnlocked = not _G_settings.FPSUnlocked
+    if _G_settings.FPSUnlocked then if setfpscap then setfpscap(999) end ShowModeMsg("FPS Unlocked permanently") 
+    else if setfpscap then setfpscap(60) end ShowModeMsg("FPS Locked to 60") end
+    Refresh()
+    SaveConfig()
+end)
+
+NewBtn("ShowFPS", PerformanceContent, function() 
+    _G_settings.ShowFPSCounter = not _G_settings.ShowFPSCounter; FPSDisplay.Visible = _G_settings.ShowFPSCounter
+    Refresh() 
+    SaveConfig()
+end)
+
+NewBtn("NoFx", PerformanceContent, function() 
+    ApplyNoEffects(not _G_settings.NoEffects)
+    if _G_settings.NoEffects then ShowModeMsg("Performance Mode Enabled") else ShowModeMsg("Performance Mode Disabled (Restart Required)") end
+    Refresh()
+    SaveConfig()
+end)
+
+-- ==========================================
+-- [[ Player Page Configuration ]]
+-- ==========================================
+local playerGrid = PlayerP:FindFirstChildOfClass("UIGridLayout")
+if playerGrid then playerGrid:Destroy() end
+local PlayerList = Instance.new("UIListLayout", PlayerP)
+PlayerList.Padding = UDim.new(0, 10)
+PlayerList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+PlayerList.SortOrder = Enum.SortOrder.LayoutOrder
+
+local PlayerContent = MakeAccordion(PlayerP, "PlayerSetTitle")
+NewBtn("DoubleSpeedBtn", PlayerContent, function() _G.DoubleSpeed = not _G.DoubleSpeed;
+Refresh() end)
+NewBtn("SpeedScaleBtn", PlayerContent, function() _G.SpeedScale = _G.SpeedScale + 1; if _G.SpeedScale > 10 then _G.SpeedScale = 1 end; Refresh() end)
+
+RunService.RenderStepped:Connect(function(deltaTime)
+    if _G.DoubleSpeed then
+        local char = lp.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                 if hum.MoveDirection.Magnitude > 0 then
+                    local speedMult = _G.SpeedScale * 3 
+                    hrp.CFrame = hrp.CFrame + (hum.MoveDirection * (speedMult * deltaTime))
+                end
+            end
+         end
+    end
+end)
+
+-- ==========================================
+-- [[ ESP Page Configuration ]]
+-- ==========================================
+local espGrid = ESP_P:FindFirstChildOfClass("UIGridLayout")
+if espGrid then espGrid:Destroy() end
+local ESPList = Instance.new("UIListLayout", ESP_P)
+ESPList.Padding = UDim.new(0, 10)
+ESPList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ESPList.SortOrder = Enum.SortOrder.LayoutOrder
+
+local ESPContent = MakeAccordion(ESP_P, "EspSetTitle")
+NewBtn("ESPBtn", ESPContent, function() _G.ESP_Enabled = not _G.ESP_Enabled;
+Refresh() end)
+NewBtn("ESPTracersBtn", ESPContent, function() _G.ESP_Tracers = not _G.ESP_Tracers; Refresh() end)
+
+-- ==========================================
+-- [[ Auto Farm / Bot Page ]]
+-- ==========================================
+local botGrid = BotP:FindFirstChildOfClass("UIGridLayout")
+if botGrid then botGrid:Destroy() end
+local BotList = Instance.new("UIListLayout", BotP)
+BotList.Padding = UDim.new(0, 10)
+BotList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+BotList.SortOrder = Enum.SortOrder.LayoutOrder
+
+local BotContent = MakeAccordion(BotP, "FarmSetTitle")
+NewBtn("AutoFarmBtn", BotContent, function() 
+    _G.AutoFarm = not _G.AutoFarm
+    if _G.AutoFarm then pcall(function() lp.CameraMode = Enum.CameraMode.Classic end) end
+    Refresh() 
+end)
+
+-- ==========================================
+-- [[ زر Hot Farm: ريسبن فوري على ATLAS + تأثير نار متحرك على الزر ]]
+-- ==========================================
+local HotFarmBtn
+local hotStroke, hotGrad, hotConn
+
+local function setHotGlow(on)
+    if hotConn then hotConn:Disconnect(); hotConn = nil end
+    if on then
+        hotStroke.Enabled = true
+        HotFarmBtn.TextColor3 = Color3.fromRGB(255, 200, 110)
+        hotConn = RunService.Heartbeat:Connect(function()
+            local t = tick()
+            hotGrad.Rotation = (t * 200) % 360                  -- اللهب يلف حول الزر
+            hotStroke.Thickness = 2.4 + math.sin(t * 6) * 1.0   -- نبض
+        end)
+    else
+        hotStroke.Enabled = false
+        hotStroke.Thickness = 0
+        HotFarmBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    end
+end
+
+HotFarmBtn = NewBtn("HotFarmBtn", BotContent, function()
+    _G.HotFarm = not _G.HotFarm
+    setHotGlow(_G.HotFarm)
+    Refresh()
+    if _G.HotFarm then
+        pcall(function() lp.CameraMode = Enum.CameraMode.Classic end)
+        task.spawn(HB.teleportNearest) -- أول ما يتفعّل: تلي بورت لأقرب بوت، بعدها الفارم يكمل عليهم
+    end
+end)
+hotStroke = Instance.new("UIStroke", HotFarmBtn)
+hotStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+hotStroke.Color = Color3.fromRGB(255, 255, 255)
+hotStroke.Thickness = 0
+hotStroke.Enabled = false
+hotGrad = Instance.new("UIGradient", hotStroke)
+hotGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,   Color3.fromRGB(255, 230, 90)),
+    ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 110, 20)),
+    ColorSequenceKeypoint.new(0.7, Color3.fromRGB(200, 20, 0)),
+    ColorSequenceKeypoint.new(1,   Color3.fromRGB(255, 230, 90)),
+})
+
+-- زر صغير فوق زر Hot Farm: يظهر/يخفي لوحة المعلومات
+do
+    local ib = Instance.new("TextButton", HotFarmBtn)
+    ib.Name = "InfoBtn"
+    ib.AnchorPoint = Vector2.new(1, 0.5)
+    ib.Position = UDim2.new(1, -6, 0.5, 0)
+    ib.Size = UDim2.new(0, 30, 0, 30)
+    ib.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    ib.BackgroundTransparency = 0.2
+    ib.AutoButtonColor = false
+    ib.Font = Enum.Font.GothamBold
+    ib.TextColor3 = Color3.fromRGB(255, 255, 255)
+    ib.Text = "📊"
+    SafeTextScale(ib, 8)
+    ib.ZIndex = 120
+    Instance.new("UICorner", ib).CornerRadius = UDim.new(0, 6)
+    local st = Instance.new("UIStroke", ib)
+    st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    st.Thickness = 1.2
+
+    local function paint()
+        local on = HB.showInfo
+        st.Color = on and Color3.fromRGB(109, 255, 138) or Color3.fromRGB(255, 255, 255)
+        st.Transparency = on and 0 or 0.7
+        ib.BackgroundColor3 = on and Color3.fromRGB(20, 70, 30) or Color3.fromRGB(20, 20, 20)
+    end
+    paint()
+
+    ib.MouseButton1Click:Connect(function()
+        ClickSound:Play()
+        HB.showInfo = not HB.showInfo
+        paint()
+    end)
+end
+Refresh()
+
+CreateSlider(BotContent, "PVPRange", 5, 100, _G.AttackDistance, function(val) _G.AttackDistance = val end)
+
+
+local BotDesc = Instance.new("TextLabel", BotP)
+BotDesc.Size = UDim2.new(1, -20, 0, 120)
+BotDesc.BackgroundTransparency = 1
+BotDesc.Text = "S.S.0.0.D.D.T.H.S.0.20.A."
+BotDesc.TextColor3 = Color3.fromRGB(255, 255, 255)
+BotDesc.Font = Enum.Font.Gotham
+SafeTextScale(BotDesc, 9)
+BotDesc.TextWrapped = true
+BotDesc.TextYAlignment = Enum.TextYAlignment.Top
+
+-- ==========================================
+-- [[ Credits Page ]]
+-- ==========================================
+local cl = Instance.new("TextLabel", CredP);
+cl.Size=UDim2.new(1,0,1,0); cl.BackgroundTransparency=1
+cl.TextColor3=Color3.fromRGB(255, 255, 255);
+cl.Text="Owner: acrocan0\nTikTok: @acrocan0"; cl.Font=Enum.Font.Gotham; SafeTextScale(cl, 10);
+cl.ZIndex = 102
+
+-- ==========================================
+-- [[ Smooth Tab Switching System ]]
+-- ==========================================
+local TabData = {
+    Sys = {Page = SysP, CG = SysCG},
+    PlayerTab = {Page = PlayerP, CG = PlayerCG},
+    Bot = {Page = BotP, CG = BotCG},
+    ESPTab = {Page = ESP_P, CG = ESP_CG},
+    Cred = {Page = CredP, CG = CredCG}
+}
+
+local currentActiveTab = nil
+
+local function SwitchTab(activeKey)
+    if currentActiveTab == activeKey then return end
+    currentActiveTab = activeKey
+
+    OpenSound:Play()
+
+    for key, data in pairs(TabData) do
+        local tabBtn = UI_Elements[key]
+
+        if key == activeKey then
+            data.CG.Visible = true
+            TweenService:Create(data.CG, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {GroupTransparency = 0}):Play()
+
+             if tabBtn then
+                local uiScale = tabBtn:FindFirstChildOfClass("UIScale")
+                 tabBtn:SetAttribute("IsActive", true)
+                if uiScale then TweenService:Create(uiScale, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = 1.10}):Play() end
+                TweenService:Create(tabBtn, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {BackgroundTransparency = 1}):Play()
+            end
+        else
+            if data.CG.Visible then
+                 local fadeTween = TweenService:Create(data.CG, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {GroupTransparency = 1})
+                fadeTween:Play()
+    
+                task.spawn(function()
+                    fadeTween.Completed:Wait()
+                    if currentActiveTab ~= key then
+                            data.CG.Visible = false
+                    end
+                end)
+            end
+
+            if tabBtn then
+                 local uiScale = tabBtn:FindFirstChildOfClass("UIScale")
+                tabBtn:SetAttribute("IsActive", false)
+                if uiScale then TweenService:Create(uiScale, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Scale = 1.0}):Play() end
+                TweenService:Create(tabBtn, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {BackgroundTransparency = 0.90}):Play()
+            end
+        end
+    end
+end
+
+for key, _  in pairs(TabData) do
+     UI_Elements[key].MouseButton1Click:Connect(function()
+        SwitchTab(key)
+    end)
+end
+
+-- ==========================================
+-- [[ FPS Counter Logic ]]
+-- ==========================================
+local LastFPSUpdate = tick()
+local FrameCount = 0
+
+RunService.RenderStepped:Connect(function(deltaTime)
+    FrameCount = FrameCount + 1
+    if tick() - LastFPSUpdate >= 0.5 then
+        if _G_settings.ShowFPSCounter then FPSDisplay.Text = "FPS: " .. math.floor(FrameCount / (tick() - LastFPSUpdate)) end
+         FrameCount = 0;
+LastFPSUpdate = tick()
+    end
+end)
+
+CustomBtn.Visible = true
+
+-- Apply Initial Load UI Visuals
+local _savedColor = _G.SavedColorName or "Blue"
+if _savedColor == "Blue" then ApplyColorTheme(Color3.fromRGB(0, 100, 255), BlueBtn)
+elseif _savedColor == "LightBlue" then ApplyColorTheme(Color3.fromRGB(0, 200, 255), LightBlueBtn)
+elseif _savedColor == "NormalRed" then ApplyColorTheme(Color3.fromRGB(255, 0, 0), NormalRedBtn)
+elseif _savedColor == "DarkRed" then ApplyColorTheme(Color3.fromRGB(130, 0, 0), DarkRedBtn)
+elseif _savedColor == "Pink" then ApplyColorTheme(Color3.fromRGB(255, 105, 180), PinkBtn)
+elseif _savedColor == "DarkPink" then ApplyColorTheme(Color3.fromRGB(180, 0, 100), DarkPinkBtn)
+elseif _savedColor == "LightPink" then ApplyColorTheme(Color3.fromRGB(255, 182, 213), LightPinkBtn)
+else ApplyColorTheme(Color3.fromRGB(0, 100, 255), BlueBtn)
+end
+
+if _G_settings.FPSUnlocked and setfpscap then setfpscap(999) end
+ApplyNoEffects(_G_settings.NoEffects)
+UpdateGrayMovementState()
+
+-- Initialize First Page
+SwitchTab("Sys")
+Refresh()
+
+-- ====================================================================
+-- ✦ GLASS KIT — واجهة زجاجية (نفس نظام ky7، مطبّق هنا على عناصر الواجهة)
+-- --------------------------------------------------------------------
+--   GlassBody  = "الحليب" الأبيض (veil) + لمعة أعلى العنصر (sheen) + تعتيم خفيف تحت
+--   GlassRim   = خط الحافة اللامع (Specular) بإضاءة من فوق-يسار + انعكاس خفيف بالجهة المعاكسة
+--   GlassGlow  = توهّج داخلي على الحافة بتدرّج ألوان خفيف
+-- الطبقات بتتحكم بظهورها لحالها حسب BackgroundTransparency تبع العنصر،
+-- فكل أنيميشنات الهوفر/الضغط/الفتح الأصلية تضل شغّالة بدون تعديل.
+-- الكتلة كلها داخل xpcall عشان ما تزيد عدد الـ locals بالسكربت الرئيسي.
+-- ====================================================================
+xpcall(function()
+    local GLASS_ENABLED = true            -- false = يطفي الزجاج كله
+    local GLASS_BUTTON_RIM_OPACITY = 0.6  -- شفافية حافة الأزرار (1 = أقوى، 0 = بدون حافة)
+    local GLASS_PANEL_RIM_OPACITY  = 0.6  -- شفافية حافة البانلات
+
+    local GLASS_PANEL  = {veil = 0.05, rim_strength = 0.80, rim_width = 1.2, glow_width = 8, glow_strength = 0.20, sheen = 0.06,  rim_opacity = GLASS_PANEL_RIM_OPACITY}
+    local GLASS_BUTTON = {veil = 0.07, rim_strength = 0.90, rim_width = 1.0, glow_width = 4, glow_strength = 0.22, sheen = 0.07,  rim_opacity = GLASS_BUTTON_RIM_OPACITY}
+    local GLASS_SMALL  = {veil = 0.09, rim_strength = 0.95, rim_width = 1.0, glow_width = 3, glow_strength = 0.25, sheen = 0.09,  rim_opacity = GLASS_BUTTON_RIM_OPACITY}
+    local GLASS_BEAD   = {veil = 0.00, rim_strength = 0.95, rim_width = 1.0, glow_width = 4, glow_strength = 0.30, sheen = 0.20,  rim_opacity = GLASS_BUTTON_RIM_OPACITY}
+
+    local WHITE = Color3.new(1, 1, 1)
+
+    local function NS(points)
+        local kps = {}
+        for _, p in ipairs(points) do
+            kps[#kps + 1] = NumberSequenceKeypoint.new(p[1], math.clamp(p[2], 0, 1))
+        end
+        return NumberSequence.new(kps)
+    end
+
+    local function MarkLayer(inst)
+        inst:SetAttribute("GlassLayer", true)
+        return inst
+    end
+
+    local function HasLayout(host)
+        return host:FindFirstChildOfClass("UIListLayout") or host:FindFirstChildOfClass("UIGridLayout")
+            or host:FindFirstChildOfClass("UITableLayout") or host:FindFirstChildOfClass("UIPageLayout")
+    end
+
+    -- يطبّق الزجاج على أي GuiObject (TextButton / Frame / TextBox ...). آمن لو انستدعى مرتين.
+    local function GlassApply(host, radius, preset, driver)
+        if not GLASS_ENABLED then return end
+        if typeof(host) ~= "Instance" or not host:IsA("GuiObject") then return end
+        if host:GetAttribute("GlassOn") then return end
+        host:SetAttribute("GlassOn", true)
+        preset = preset or GLASS_BUTTON
+
+        -- نصف القطر لازم يطابق شكل الزجاج
+        local corner = host:FindFirstChildOfClass("UICorner")
+        if not corner then
+            corner = Instance.new("UICorner")
+            corner.Parent = host
+        end
+        if radius then corner.CornerRadius = UDim.new(0, radius) end
+        local cr = corner.CornerRadius
+
+        local rop  = preset.rim_opacity or 1
+        local hasLayout = HasLayout(host) ~= nil
+
+        -- ── 1) GlassBody: veil + sheen + ظل خفيف تحت ──
+        local body
+        if not hasLayout then
+            body = MarkLayer(Instance.new("Frame"))
+            body.Name = "GlassBody"
+            body.BackgroundColor3 = WHITE
+            body.BackgroundTransparency = 1
+            body.BorderSizePixel = 0
+            body.Size = UDim2.fromScale(1, 1)
+            body.ZIndex = 0
+            body.Active = false
+            pcall(function() body.Interactable = false end)
+            local bc = Instance.new("UICorner")
+            bc.CornerRadius = cr
+            bc.Parent = body
+            local bg = MarkLayer(Instance.new("UIGradient"))
+            bg.Rotation = 90
+            local veil  = preset.veil or 0
+            local sheen = (preset.sheen or 0) * rop
+            bg.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0,    WHITE),
+                ColorSequenceKeypoint.new(0.62, WHITE),
+                ColorSequenceKeypoint.new(1,    Color3.new(0, 0, 0)),
+            })
+            bg.Transparency = NS({
+                {0,    1 - (veil + 0.05 + sheen)},
+                {0.50, 1 - (veil + 0.012)},
+                {0.62, 1 - veil},
+                {1,    1 - 0.07},
+            })
+            bg.Parent = body
+            body.Parent = host
+        end
+
+        -- ── 2) GlassGlow: توهّج داخلي (شريط بعرض glow_width جوا الحافة) ──
+        local glowStroke
+        local gw = math.floor(preset.glow_width or 0)
+        if gw >= 1 and not hasLayout then
+            local gf = MarkLayer(Instance.new("Frame"))
+            gf.Name = "GlassGlow"
+            gf.BackgroundTransparency = 1
+            gf.BorderSizePixel = 0
+            gf.Position = UDim2.fromOffset(gw, gw)
+            gf.Size = UDim2.new(1, -2 * gw, 1, -2 * gw)
+            gf.ZIndex = 0
+            gf.Active = false
+            pcall(function() gf.Interactable = false end)
+            local gc = Instance.new("UICorner")
+            gc.CornerRadius = UDim.new(cr.Scale, math.max(cr.Offset - gw, 0))
+            gc.Parent = gf
+
+            glowStroke = MarkLayer(Instance.new("UIStroke"))
+            glowStroke.Name = "GlassGlowStroke"
+            glowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            glowStroke.Thickness = gw
+            glowStroke.Color = WHITE
+            glowStroke.Transparency = 1
+            local gg = MarkLayer(Instance.new("UIGradient"))
+            gg.Rotation = 45
+            local gs = (preset.glow_strength or 0) * rop
+            gg.Color = ColorSequence.new(WHITE, Color3.fromRGB(190, 225, 255))
+            gg.Transparency = NS({
+                {0,   1 - gs * 1.10},
+                {0.5, 1 - gs * 0.45},
+                {1,   1 - gs * 0.25},
+            })
+            gg.Parent = glowStroke
+            glowStroke.Parent = gf
+            gf.Parent = host
+        end
+
+        -- ── 3) GlassRim: خط الحافة اللامع (إضاءة من فوق-يسار) ──
+        local rim = MarkLayer(Instance.new("UIStroke"))
+        rim.Name = "GlassRim"   -- اسمه مو "UIStroke" عشان ما يتخبّص مع FindFirstChild("UIStroke") بالأزرار
+        rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        rim.LineJoinMode = Enum.LineJoinMode.Round
+        rim.Thickness = preset.rim_width or 1.2
+        rim.Color = WHITE
+        rim.Transparency = 1
+        local rg = MarkLayer(Instance.new("UIGradient"))
+        rg.Rotation = 45
+        local A = (preset.rim_strength or 0.85) * rop
+        rg.Transparency = NS({
+            {0,    1 - A * 1.00},
+            {0.20, 1 - A * 0.85},
+            {0.50, 1 - A * 0.30},
+            {0.80, 1 - A * 0.40},
+            {1,    1 - A * 0.62},
+        })
+        rg.Parent = rim
+        rim.Parent = host
+
+        -- ── ربط ظهور الطبقات بشفافية العنصر الأصلية (أو بدالة driver لو انعطت) ──
+        local function setVis(v)
+            if body then body.BackgroundTransparency = 1 - v end
+            if glowStroke then glowStroke.Transparency = 1 - v end
+            rim.Transparency = 1 - v
+        end
+        if driver then
+            driver(setVis)   -- العنصر الشفاف (مثل رأس/حاوية القسم) يتحكم بالظهور بنفسه
+        else
+            local function sync()
+                setVis(math.clamp((1 - host.BackgroundTransparency) / 0.05, 0, 1))
+            end
+            host:GetPropertyChangedSignal("BackgroundTransparency"):Connect(sync)
+            sync()
+        end
+    end
+
+    -- ====================================================================
+    -- تصنيف عناصر الواجهة تلقائياً (كل الواجهات بنفس البنية تقريباً)
+    --   النافذة الرئيسية  → PANEL
+    --   أزرار الألوان / + / -  → BEAD (حبّات)
+    --   التبويبات / الأزرار / رؤوس الأكورديون / صناديق السلايدر والإدخال → BUTTON
+    --   مربع الكتابة داخل الصندوق → SMALL
+    -- العناصر الدائرية (مسار/تعبئة السلايدر) والحاويات الشفافة تُتجاهل.
+    -- ====================================================================
+    local function ClassifyAndApply(d)
+        if not GLASS_ENABLED then return end
+        if typeof(d) ~= "Instance" or not d:IsA("GuiObject") then return end
+        if d:GetAttribute("GlassLayer") or d:GetAttribute("GlassOn") then return end
+        if d.Parent and d.Parent:GetAttribute("GlassLayer") then return end
+        if d == GlowContainer or d:IsDescendantOf(GlowContainer) then return end
+
+        local isButton = d:IsA("TextButton")
+        local isBox    = d:IsA("TextBox")
+        local isFrame  = d:IsA("Frame") and not d:IsA("CanvasGroup")
+        if not (isButton or isBox or isFrame) then return end
+
+        -- رأس القسم (الأكورديون): ما فيه UICorner، وخلفيته تصير شفافة وهو مفتوح → نخلي الزجاج ثابت دايماً
+        if isButton and d:GetAttribute("TitleKey") ~= nil then
+            GlassApply(d, 50, GLASS_BUTTON, function(setVis) setVis(1) end)
+            return
+        end
+
+        -- حاوية القسم: شفافة دايماً، فنظهر عليها زجاج بس لما ينفتح القسم (مع أنيميشن ناعم)
+        if isFrame then
+            local hdr
+            for _, k in ipairs(d:GetChildren()) do
+                if k:IsA("TextButton") and k:GetAttribute("TitleKey") ~= nil then hdr = k break end
+            end
+            if hdr then
+                GlassApply(d, 50, GLASS_BUTTON, function(setVis)
+                    local cur, token = 0, 0
+                    local function go()
+                        token = token + 1
+                        local my = token
+                        local target = hdr:GetAttribute("IsOpen") and 1 or 0
+                        local from = cur
+                        task.spawn(function()
+                            local t0 = os.clock()
+                            while my == token do
+                                local a = math.clamp((os.clock() - t0) / 0.3, 0, 1)
+                                cur = from + (target - from) * a
+                                setVis(cur)
+                                if a >= 1 then break end
+                                task.wait()
+                            end
+                        end)
+                    end
+                    hdr:GetAttributeChangedSignal("IsOpen"):Connect(go)
+                    setVis(0)
+                end)
+                return
+            end
+        end
+
+        local corner = d:FindFirstChildOfClass("UICorner")
+        if not corner then return end                         -- بس العناصر المصمّمة كصناديق
+        if corner.CornerRadius.Scale >= 0.5 then return end   -- دوائر/كبسولات (سلايدر، توهّج)
+        if isFrame and d.BackgroundTransparency >= 1 then return end  -- حاويات شفافة
+
+        if isButton then
+            local txt = d.Text
+            if d:GetAttribute("ColorName") or txt == "" or txt == "-" or txt == "+" then
+                GlassApply(d, 50, GLASS_BEAD)
+            else
+                GlassApply(d, 50, GLASS_BUTTON)
+            end
+        elseif isBox then
+            GlassApply(d, 50, GLASS_SMALL)
+        else
+            GlassApply(d, 50, GLASS_BUTTON)
+        end
+    end
+
+    -- النافذة الرئيسية
+    GlassApply(MainFrame, 36, GLASS_PANEL)
+
+    -- كل العناصر الموجودة حالياً
+    for _, d in ipairs(MainFrame:GetDescendants()) do
+        ClassifyAndApply(d)
+    end
+
+    -- أي عنصر ينضاف لاحقاً (ننتظر فريم عشان تكتمل خصائصه والـ UICorner تبعه)
+    MainFrame.DescendantAdded:Connect(function(d)
+        task.defer(ClassifyAndApply, d)
+    end)
+end, function(e) warn("[GlassKit] " .. tostring(e)) end)
+
